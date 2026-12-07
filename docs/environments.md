@@ -138,7 +138,7 @@ Rollback schnell und belegt ist und Ausfälle akzeptiert werden. So wurde die be
 Umgebung bis 324-1 als Lern- und Nachweisumgebung genutzt. Soll eine Version erst nach
 Abnahme öffentlich werden, braucht es staging vor prod.
 
-### Plenumsinput (eigene Position)
+### Drei Gründe und ein Nachteil
 
 **Drei Gründe für mehrere Umgebungen:**
 
@@ -152,19 +152,6 @@ Abnahme öffentlich werden, braucht es staging vor prod.
 **Ein Nachteil:** Kosten und Pflegeaufwand für ein kleines Spiel ohne Daten. Zudem
 teilen im Learner Lab alle Umgebungen Konto und `LabRole`; die Trennung bleibt teilweise
 organisatorisch.
-
-### Plenumsresultate und Matrix-Vergleich
-
-> Plenumsresultate und Resultate anderer Gruppen liegen **nicht vor**. Die Felder
-> werden nachgetragen; es werden keine Ergebnisse vorweggenommen.
-
-| Punkt | Eintrag |
-|---|---|
-| Vergleichsgruppe | _liegt nicht vor_ |
-| Übereinstimmungen | _liegt nicht vor_ |
-| Unterschiede | _liegt nicht vor_ |
-| Argumente aus dem Plenum | _liegt nicht vor_ |
-| Übernommene Matrix-Zeilen | _liegt nicht vor_ |
 
 ---
 
