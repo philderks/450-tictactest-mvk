@@ -8,6 +8,9 @@ import unittest
 
 
 INFRA = Path(__file__).resolve().parents[1]
+MODULE = INFRA / "modules/tictactest"
+# Relativ zu path.module; muss auf die unveraenderten Artefakte in infra/bootstrap zeigen.
+BOOTSTRAP_REL = "../../bootstrap"
 FILES = {
     "install_runtime_b64": "install-runtime.sh",
     "nginx_conf_b64": "nginx.conf",
@@ -18,17 +21,27 @@ FILES = {
 
 class BootstrapTests(unittest.TestCase):
     def sources(self):
-        local = INFRA / "bootstrap.tf"
+        local = MODULE / "bootstrap.tf"
         template = INFRA / "bootstrap/user-data.sh.tftpl"
         self.assertTrue(local.is_file(), "bootstrap user_data local is missing")
         self.assertTrue(template.is_file(), "first-boot shell template is missing")
         return local.read_text(), template.read_text()
 
+    def test_module_reads_unmoved_bootstrap_directory(self):
+        # Same template + same four files + same closed mapping => byte-identical user_data.
+        self.assertEqual((MODULE / BOOTSTRAP_REL).resolve(), (INFRA / "bootstrap").resolve())
+        for name in ("user-data.sh.tftpl", *FILES.values()):
+            self.assertTrue((MODULE / BOOTSTRAP_REL / name).is_file(), name)
+        self.assertFalse((MODULE / "bootstrap").exists(), "no duplicated bootstrap copy in the module")
+        legacy = INFRA / "bootstrap.tf"
+        if legacy.exists():  # Placeholder until removed; must not declare a second local.
+            self.assertNotRegex(legacy.read_text(), r"(?m)^\s*[^#\s]", "legacy infra/bootstrap.tf must be comment-only")
+
     def rendered(self):
         local, template = self.sources()
         # Deliberately limited to this four-file contract, not a Terraform interpreter.
         entries = re.findall(
-            r'^\s*(\w+)\s*=\s*base64encode\(file\("\$\{path.module\}/bootstrap/([^"/]+)"\)\)\s*$',
+            r'^\s*(\w+)\s*=\s*base64encode\(file\("\$\{path.module\}/\.\./\.\./bootstrap/([^"/]+)"\)\)\s*$',
             local, re.MULTILINE,
         )
         self.assertEqual(len(entries), 4)
@@ -44,13 +57,14 @@ class BootstrapTests(unittest.TestCase):
 
     def test_local_maps_exactly_four_existing_runtime_files(self):
         local, _ = self.sources()
-        self.assertRegex(local, r'bootstrap_user_data\s*=\s*templatefile\("\$\{path.module\}/bootstrap/user-data\.sh\.tftpl",\s*\{')
+        prefix = r'\$\{path.module\}/\.\./\.\./bootstrap/'
+        self.assertRegex(local, r'bootstrap_user_data\s*=\s*templatefile\("' + prefix + r'user-data\.sh\.tftpl",\s*\{')
         # A closed local/mapping prevents unnoticed version inputs or other behavior.
         entries = "\n".join(
-            rf'\s*{key}\s*=\s*base64encode\(file\("\$\{{path.module\}}/bootstrap/{re.escape(name)}"\)\)'
+            rf'\s*{key}\s*=\s*base64encode\(file\("{prefix}{re.escape(name)}"\)\)'
             for key, name in FILES.items()
         )
-        self.assertRegex(local, r'(?s)^locals\s*\{\s*bootstrap_user_data\s*=\s*templatefile\("\$\{path.module\}/bootstrap/user-data\.sh\.tftpl",\s*\{' + entries + r'\s*\}\)\s*\}\s*$')
+        self.assertRegex(local, r'(?s)^locals\s*\{\s*bootstrap_user_data\s*=\s*templatefile\("' + prefix + r'user-data\.sh\.tftpl",\s*\{' + entries + r'\s*\}\)\s*\}\s*$')
         self.rendered()
 
     def test_decode_commands_preserve_every_source_byte(self):
@@ -107,7 +121,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertRegex(unit, r"(?m)^Environment=TICTACTEST_ENV=lab$")
 
     def test_instance_attaches_user_data_without_replacement_or_lifecycle_workarounds(self):
-        main = (INFRA / "main.tf").read_text()
+        main = (MODULE / "main.tf").read_text()
         instance = main.split('resource "aws_instance" "server" {', 1)[1]
         instance = instance.split('\nresource "', 1)[0]
         self.assertRegex(instance, r'(?m)^\s*user_data\s*=\s*local\.bootstrap_user_data\s*$')

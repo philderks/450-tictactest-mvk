@@ -2,17 +2,47 @@
 
 Ein kleines TicTacToe-Spiel in Java mit einem menschlichen Spieler (`HumanPlayer`) und einem Computer-Spieler (`PerfectPlayer`), der nie verliert. Der einfache `GreedyPlayer` (belegt stets das erste freie Feld) bleibt für Tests erhalten.
 
-**Web-App: <http://32.195.31.203/>** (läuft im AWS Learner Lab und ist nur erreichbar, solange die Lab-Session aktiv ist)
+## Web-App
+
+| Umgebung | Adresse | Zweck |
+|---|---|---|
+| **prod** | <http://184.192.63.67/> | Öffentliche Spielseite |
+| **staging** | <http://184.193.60.208/> | Test- und Abnahmeumgebung |
+
+Beide liegen im AWS Learner Lab, nur über HTTP (kein TLS). Die öffentlichen Lab-URLs
+sind nur bei laufender Lab-Session erreichbar. Die Nachweise (beide Umgebungen auf
+`v1.5.3`) sind historisch vom 2. Dezember 2026, keine Aussage über den heutigen
+Deploystatus. Nach einem Wiederaufbau ändern sich die Adressen; massgeblich sind dann die
+OpenTofu-Outputs des jeweiligen Roots. Hintergrund:
+[docs/environments.md](docs/environments.md#teil-5-umsetzung-324-2--staging-und-prod-als-getrennte-roots).
+
+**Abgabe 324-2:** Diese Fassung umfasst die Teilaufgaben 1–3 (staging übernommen, prod
+aufgebaut, getrennte States, manuelle SSM-Deploys). Die GitHub-Actions-Anbindung an
+staging/prod (Teil 4) ist nicht enthalten; `deploy.yml` nutzt unverändert `learner-lab`.
 
 ## Dokumentation
 
 | Thema | Dokument |
 |---|---|
+| Auftrag 324: Umgebungskonzept (324-1) und Umsetzung staging/prod (324-2, Teilaufgaben 1–3) | [docs/environments.md](docs/environments.md), [docs/deployment.md](docs/deployment.md#auftrag-324-2-bis-teilaufgabe-3), [infra/README.md](infra/README.md) |
 | Auftrag 1: Web-Konsole, Frontend, Versionsabfrage | [docs/webkonsole.md](docs/webkonsole.md) |
 | Auftrag 2: Infrastruktur mit OpenTofu, manuelles Deployment, Robustheit | [infra/README.md](infra/README.md), [docs/deployment.md](docs/deployment.md) |
 | Auftrag 3: Secrets-Konzept, automatisches Deployment, Nachweise, Promotion | [docs/deployment.md](docs/deployment.md#auftrag-3-deployment-konzept--freigegeben-24-november-2026) |
 | Release-Prozess und Änderungen | [RELEASE.md](RELEASE.md), [CHANGELOG.md](CHANGELOG.md) |
 | Tests | [docs/testkonzept.md](docs/testkonzept.md), [docs/tests.md](docs/tests.md) |
+
+### Merksätze (Infrastruktur)
+
+- **State vs. Cloud:** Der State ist OpenTofus Liste «diese Adresse = dieses AWS-Objekt»;
+  die Cloud ist die Wirklichkeit. Getrennte Umgebungen brauchen getrennte States.
+- **Plan vs. Apply:** `plan` zeigt, was passieren würde; erst `apply` ändert etwas.
+- **Provision vs. Deploy:** `tofu apply` baut die Maschine, der (hier manuelle)
+  SSM-Deploy wählt die App-Version darauf. Ein neuer Release braucht kein Apply.
+- **Variable vs. Secret:** Variablen sind lesbare Zielangaben (Region, Instanz-ID, URL)
+  aus dem Root des Ziels, Secrets sind Zugangsdaten und werden nie ausgegeben.
+- **Ziel im Pfad:** Werte für staging kommen aus `infra/envs/staging`, für prod aus
+  `infra/envs/prod`.
+- **Nachweis vs. Ist:** Ein belegter Deploy ist ein Zeitpunkt, kein Dauerzustand.
 
 ## Voraussetzungen
 
@@ -56,7 +86,9 @@ Frontend-Version an; es benötigt weder Framework noch Build-Schritt.
 
 Startbefehle, `config.js` und die CORS-Freigabe für getrennte Ports sind in
 [docs/webkonsole.md](docs/webkonsole.md#teil-3--statisches-frontend) beschrieben.
-Das automatische Deployment auf AWS beschreibt [docs/deployment.md](docs/deployment.md#15-deployworkflow-deployyml--24-november-2026).
+Das automatische Deployment auf AWS aus Auftrag 3 beschreibt [docs/deployment.md](docs/deployment.md#15-deployworkflow-deployyml--24-november-2026);
+staging/prod mit manuellen SSM-Deploys (324-2 bis Teilaufgabe 3) steht im
+[Abschnitt 324-2](docs/deployment.md#auftrag-324-2-bis-teilaufgabe-3).
 
 ## Build
 

@@ -1,14 +1,14 @@
-# Auftrag 2, Teil 1: feste Adresse unabhaengig vom Instanz-Start/Stop.
+# Feste Adresse unabhaengig vom Instanz-Start/Stop; eine eigene EIP pro Umgebung.
 resource "aws_eip" "server" {
   domain = "vpc"
 
-  tags = {
-    Name    = "${var.instance_name}-eip"
-    Project = "TicTacTest"
-  }
+  tags = merge(local.common_tags, {
+    Name = "${local.name}-eip"
+  })
 }
 
 # Nur die Adresse zuordnen; die bestehende EC2 wird nicht neu erstellt.
+# Die Association ist nicht taggbar; Zuordnung ueber getrennten State und IDs.
 resource "aws_eip_association" "server" {
   allocation_id       = aws_eip.server.id
   instance_id         = aws_instance.server.id

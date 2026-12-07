@@ -1,5 +1,113 @@
 # IaC-Grundlage für TicTacTest
 
+## Aktueller Einstieg (seit Auftrag 324-2, 2. Dezember 2026)
+
+**Was:** Zwei Umgebungen aus **einem Modul**, jede mit **eigenem Root und eigenem
+lokalem State**. Hintergrund, Variantenvergleich und Belege:
+[docs/environments.md, Teil 5](../docs/environments.md#teil-5-umsetzung-324-2--staging-und-prod-als-getrennte-roots);
+manueller SSM-Deploy und seine Grenzen:
+[docs/deployment.md](../docs/deployment.md#auftrag-324-2-bis-teilaufgabe-3).
+Diese Abgabe umfasst 324-2 Teilaufgaben 1–3; die GitHub-Actions-Anbindung (Teil 4) ist
+nicht enthalten.
+
+```text
+infra/modules/tictactest/   die eigentliche Infrastruktur (EC2, Key, SG, EIP, Bootstrap)
+infra/envs/staging/         Root staging  -> eigener terraform.tfstate
+infra/envs/prod/            Root prod     -> eigener terraform.tfstate
+infra/retired-root.tf       sperrt die alte Root infra/ (jeder tofu-Befehl dort scheitert)
+infra/bootstrap/, scripts/  Laufzeit-Dateien und Betriebswerkzeuge (unverändert genutzt)
+```
+
+**Regel 1: Nie direkt in `infra/` arbeiten.** Immer `-chdir=infra/envs/staging` oder
+`-chdir=infra/envs/prod`. Die Sperre in `infra/` ist Absicht und wird nicht entfernt.
+
+**Regel 2: Das Ziel steht im Pfad. Vor jedem `apply` den Pfad und den Plan lesen.**
+Keine Variante (Roots, tfvars, Workspaces) verhindert einen Befehl im falschen
+Verzeichnis.
+
+### Erstes Einrichten pro Root
+
+```bash
+# Einmal pro Root; lokale Werte ausserhalb von Git, Modus 0600:
+cp infra/envs/staging/terraform.tfvars.example infra/envs/staging/terraform.tfvars
+chmod 600 infra/envs/staging/terraform.tfvars
+# Werte eintragen (AMI, eigener .pub-Pfad, bei staging die Admin-/32). Für prod analog
+# mit eigenem Schlüsselpaar; prod hat keine SSH-Freigabe.
+```
+
+### Prüfen und planen (verändert nichts in AWS)
+
+```bash
+for env in staging prod; do
+  tofu -chdir=infra/envs/$env init -input=false
+  tofu -chdir=infra/envs/$env validate
+done
+tofu fmt -check -recursive infra/modules
+tofu fmt -check -recursive infra/envs
+python3 -B -m unittest discover -s infra/tests -v
+
+# Plan pro Ziel; nur lesend gegen AWS. Ziel ausdrücklich im Pfad:
+AWS_PROFILE=tictactest-lab tofu -chdir=infra/envs/staging plan -input=false
+AWS_PROFILE=tictactest-lab tofu -chdir=infra/envs/prod plan -input=false
+```
+
+### Ändern (nur nach geprüftem gespeichertem Plan)
+
+```bash
+umask 077
+AWS_PROFILE=tictactest-lab tofu -chdir=infra/envs/staging plan -input=false \
+  -out=.terraform/change.tfplan
+tofu -chdir=infra/envs/staging show .terraform/change.tfplan
+# Lesen: richtiges Ziel? Anzahl add/change/destroy? Steht irgendwo "must be replaced"?
+AWS_PROFILE=tictactest-lab tofu -chdir=infra/envs/staging apply -input=false \
+  .terraform/change.tfplan
+```
+
+Für prod gilt dasselbe mit `infra/envs/prod`, aber nur nach ausdrücklicher Freigabe.
+Ein **Löschen** von prod ist hier bewusst nicht als Befehl aufgeführt. Der
+EC2-Terminierungsschutz in prod schützt nur die Instanz, nicht EIP, Security Group oder
+Key-Pair, und ist kein OpenTofu-`prevent_destroy`.
+
+### State: Migration und Sicherung sind getrennte Dinge
+
+| | Was | Wann |
+|---|---|---|
+| **Migration** | Einmalig: alter State aus `infra/` nach `infra/envs/staging/`, Adressen per [moved.tf](envs/staging/moved.tf) umbenannt | **Abgeschlossen** am 2. Dezember 2026 (0 add, 4 change nur Tags, 0 destroy, 5 moved) |
+| **Sicherung** | Kopie eines States ausserhalb von Git, Modus `0600` | Vor jedem riskanten Schritt; ist ein datierter Nachweis |
+
+**Grenzen:**
+
+- Eine alte Sicherung **nie** über einen gültigen State kopieren: Sie beschreibt
+  eventuell gelöschte IDs (staging wurde am 2. Dezember neu aufgebaut).
+- Den restlichen alten State in `infra/` nicht als Arbeitsstand verwenden.
+- prod hat **keinen** übernommenen State und kein `moved`.
+- `moved.tf` darf bleiben; für einen leeren State ist es wirkungslos.
+
+### Werte nach einer Infrastrukturänderung
+
+Nach einem Apply, der ID/IP/URL ändert (z. B. Wiederaufbau), die Werte für den nächsten
+manuellen SSM-Lauf erneut aus dem Root des Ziels lesen, etwa
+`tofu -chdir=infra/envs/staging output -raw instance_id` bzw. `frontend_url`; welche
+Variablen das Skript nutzt, steht in
+[docs/deployment.md](../docs/deployment.md#auftrag-324-2-bis-teilaufgabe-3). Ein Abgleich
+mit GitHub-Environments gehört zu Teil 4 und ist nicht Teil dieser Abgabe;
+`.github/workflows/deploy.yml` nutzt unverändert `learner-lab`.
+
+### Wichtig für die Abschnitte weiter unten
+
+Alles ab «Historie: Webapp-Auftrag 2 und IaC-Grundauftrag» ist **Lernhistorie**. Dort
+stehen Befehle mit `tofu -chdir=infra …` und Dateien wie `main.tf`, `variables.tf`,
+`elastic-ip.tf`, `instance-profile.tf`, `bootstrap.tf` direkt in `infra/`. Diese Dateien
+liegen heute in [modules/tictactest/](modules/tictactest/) bzw. als Beispielwerte in
+`envs/*/terraform.tfvars.example`; die Befehle scheitern heute absichtlich an der Sperre.
+Nicht durch Umschreiben des Pfads «reparieren».
+
+---
+
+## Historie: Webapp-Auftrag 2 und IaC-Grundauftrag
+
+> Ab hier unverändert der Stand vor 324-2, mit einzelnen Pfadhinweisen in Klammern.
+
 Hier entsteht die Infrastruktur im bestehenden TicTacTest-Repository. Das entspricht
 Abschnitt 3 des Auftragsblatts «OpenTofu / Terraform – Erste Cloud-Infrastruktur»
 (Version `261025-2975cf8f-DIRTY-c8d191ad`). Die zugehörigen Begriffe und Befehle
@@ -22,7 +130,7 @@ Darauf baut Webapp-Auftrag 2 auf: Die Grundlage für den Betrieb und das manuell
 Deployment der veröffentlichten TicTacTest-Artefakte erweitern. Anwendung und
 Infrastruktur bleiben getrennt; ein Release ist keine Infrastruktur-Neuerstellung.
 
-## Aktueller, nachgewiesener Stand
+## Nachgewiesener Stand bis Auftrag 3 (historisch)
 
 - Der Nutzer hat das Learner Lab laut eigener Angabe gestartet.
 - In der Hermes-Entwicklungsumgebung sind OpenTofu `1.13.9` und AWS CLI `2.41.0`
@@ -43,7 +151,8 @@ Infrastruktur bleiben getrennt; ein Release ist keine Infrastruktur-Neuerstellun
 - Die lesenden EC2-/Netzwerkabfragen in `us-east-1` waren erfolgreich; die
   Ergebnisse und Grenzen stehen im Abschnitt «Lesende Bestandsaufnahme».
 - Die erste Konfigurationsbasis besteht aus `main.tf` (Provider und
-  Versionsanforderungen) und `variables.tf` (Regionsvariable). `tofu init`,
+  Versionsanforderungen) und `variables.tf` (Regionsvariable); heute aufgeteilt auf
+  [modules/tictactest/](modules/tictactest/) und die Roots unter `envs/`. `tofu init`,
   `tofu fmt -check` und `tofu validate` waren erfolgreich. Installiert wurde der
   signierte AWS-Provider `6.73.0`; `.terraform.lock.hcl` hält diese Auswahl fest.
 - Ein lokaler Konsolentest schlug vor dem Anlegen der Variable mit «undeclared
@@ -73,8 +182,8 @@ Infrastruktur bleiben getrennt; ein Release ist keine Infrastruktur-Neuerstellun
   ist installiert und über den privaten Administrationszugang spielbar; dafür
   wurden weder die Security Group geöffnet noch weitere AWS-Ressourcen erstellt.
 - Die feste Adresse aus Auftrag 2, Teil 1 ist am 23. November 2026 ergänzt:
-  `elastic-ip.tf` verwaltet eine Elastic IP und ihre Zuordnung zur bestehenden
-  Instanz. Die EC2 wurde nicht ersetzt; ein anschliessender Plan ist ein No-op.
+  `elastic-ip.tf` (heute [modules/tictactest/elastic-ip.tf](modules/tictactest/elastic-ip.tf))
+  verwaltet eine Elastic IP und ihre Zuordnung zur bestehenden Instanz. Die EC2 wurde nicht ersetzt; ein anschliessender Plan ist ein No-op.
   `public_ip` liefert jetzt die Elastic IP, `elastic_ip_allocation_id` ihre ID.
 - Nach ausdrücklicher Freigabe ist auch der HTTP-Zugang öffentlich: nginx
   lauscht auf Port 80, ttyd und der Administrationslistener bleiben auf Loopback.
@@ -228,7 +337,8 @@ Robustheitsexperimente offen. Der Profil-Schritt folgt im nächsten Abschnitt.
 
 **Rolle und Profil sind nicht dasselbe:** Die vorhandene `LabRole` bestimmt die
 AWS-Berechtigungen. Das ebenfalls vorhandene `LabInstanceProfile` verbindet
-diese Rolle mit EC2. `instance-profile.tf` liest das Profil als
+diese Rolle mit EC2. `instance-profile.tf` (heute
+[modules/tictactest/instance-profile.tf](modules/tictactest/instance-profile.tf)) liest das Profil als
 `data.aws_iam_instance_profile.lab`; `aws_instance.server.iam_instance_profile`
 referenziert dessen Namen. Es werden keine IAM-Rollen, Policies oder Profile
 erstellt oder verändert. Das Lab bleibt für ihre Verwaltung verantwortlich.
@@ -273,6 +383,9 @@ oder weiterer Deployment-Schritt wurde nebenbei implementiert.
 Dieser erste Lernschritt gehörte zu Abschnitt 3 des IaC-Auftrags. Seine
 Konfiguration beschrieb zunächst nur das Provider-Plugin und die Region.
 Die später ergänzten Ressourcen stehen im folgenden Abschnitt.
+
+Heute: Provider-Block und Region in `envs/<ziel>/main.tf` bzw. `variables.tf`,
+Lockdatei je Root als `envs/<ziel>/.terraform.lock.hcl`.
 
 - `main.tf`: `required_providers` wählt `hashicorp/aws` in Version `6.x`;
   `provider "aws"` erhält die Region über `var.aws_region`. Der Block
@@ -323,8 +436,10 @@ Ausführungsreihenfolge.
 
 ### Lokale Werte und SSH
 
-`terraform.tfvars.example` enthält bereinigte Beispielwerte. `terraform.tfvars`
-enthält die tatsächlichen lokalen Werte, hat Modus `0600` und wird von Git
+`terraform.tfvars.example` (heute je Root unter
+[envs/staging/](envs/staging/terraform.tfvars.example) bzw.
+[envs/prod/](envs/prod/terraform.tfvars.example)) enthält bereinigte Beispielwerte.
+`terraform.tfvars` enthält die tatsächlichen lokalen Werte, hat Modus `0600` und wird von Git
 ignoriert. Die Dokumentationsadresse im Beispiel muss durch die echte öffentliche
 Adresse des SSH-Clients ersetzt werden. Aktuell ist nur der Hermes-Host als
 SSH-Quelle vorgesehen; der persönliche Rechner ist nicht zusätzlich freigegeben.
@@ -418,6 +533,9 @@ anwenden: Er erwartet absichtlich genau die drei erstmaligen Neuerstellungen.
 
 ### Was der State jetzt bedeutet
 
+(Heute liegt je ein State in `envs/staging/` und `envs/prod/`; die Adresse lautet dort
+`module.tictactest.aws_instance.server`.)
+
 `terraform.tfstate` verknüpft die HCL-Adressen wie `aws_instance.server` mit den
 echten AWS-Objekten. Dadurch kann OpenTofu beim nächsten Plan dieselben Objekte
 wiedererkennen, statt erneut einen Server anzulegen. Der State ist keine
@@ -509,6 +627,10 @@ auch keine bereits getrackten Dateien und kann mit `git add -f` umgangen werden.
 - Offizielle OpenTofu-Releases: <https://github.com/opentofu/opentofu/releases>
 - Offizielle AWS-CLI-Installation und Signaturprüfung:
   <https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html>
+- Für 324-2: OpenTofu Refactoring (`moved`)
+  <https://opentofu.org/docs/language/modules/develop/refactoring/>, `tofu state mv`
+  <https://opentofu.org/docs/cli/commands/state/mv/>, Workspaces
+  <https://opentofu.org/docs/language/state/workspaces/>
 
 Das Handout enthält Lernbeispiele. Seine Beispiel-AMI und Beispielregion werden
 nicht ungeprüft für das echte Learner Lab übernommen. Das S3-Minimalbeispiel

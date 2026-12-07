@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Check a real, local `tofu show -json` plan without applying anything."""
+"""LEGACY: check the historic first-creation plan of the retired infra/ root.
+
+Kept only as evidence for the original 3-resource creation plan (SSH-only, root
+addresses such as aws_instance.server). It is deliberately NOT generic: since
+324-2 the resources live under module.tictactest.* in infra/envs/{staging,prod},
+with public HTTP and environment-specific SSH. Plans of those roots are rejected
+instead of being judged with outdated expectations.
+"""
 
 import ipaddress
 import json
@@ -24,6 +31,11 @@ def main():
         for item in plan.get("resource_changes", [])
         if item["mode"] == "managed"
     }
+    if any(address.startswith("module.") for address in changes):
+        raise SystemExit(
+            "LEGACY checker: only for the historic infra/ root plan; "
+            "infra/envs/* module plans are out of scope."
+        )
     check(
         set(changes) == {"aws_instance.server", "aws_key_pair.ssh", "aws_security_group.ssh"},
         "The initial plan must manage exactly the instance, key pair and SSH group.",
