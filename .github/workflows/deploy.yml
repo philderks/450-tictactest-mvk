@@ -77,19 +77,39 @@ jobs:
     if: needs.plan.outputs.components != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Secrets und Zielwerte stehen nur diesem Job zur Verfügung (Branchregel: main).
-    environment: learner-lab
+    # Fest an staging gebunden: kurzlebige Lab-Secrets und Zielwerte liegen nur im
+    # GitHub Environment staging (Branchregel: main), nicht auf Repository-Ebene.
+    # Es gibt keinen deployenden Job für eine andere Umgebung.
+    environment:
+      name: staging
+      url: ${{ vars.TICTACTEST_FRONTEND_URL }}
     # Nie zwei Deployments gleichzeitig; wartende Läufe werden nicht verworfen.
     concurrency:
-      group: tictactest-learner-lab
+      group: tictactest-staging
       cancel-in-progress: false
       queue: max
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      # Ziel-Environment ist fest staging, nie aus vars: Selbst konsistent auf prod
+      # gesetzte Variablen können so kein prod-Ziel bestehen (Preflight prüft den
+      # EC2-Tag Environment gegen diesen Wert). Der konfigurierte Wert wird nur
+      # gegengeprüft. Preflight verlangt EC2-ID, Status, Environment-Tag, Elastic IP und URL exakt.
+      TICTACTEST_ENVIRONMENT: staging
+      TICTACTEST_CONFIGURED_ENVIRONMENT: ${{ vars.TICTACTEST_ENVIRONMENT }}
       TICTACTEST_INSTANCE_ID: ${{ vars.TICTACTEST_INSTANCE_ID }}
+      TICTACTEST_PUBLIC_IP: ${{ vars.TICTACTEST_PUBLIC_IP }}
       TICTACTEST_FRONTEND_URL: ${{ vars.TICTACTEST_FRONTEND_URL }}
     steps:
+      # Ohne Secrets und vor jedem AWS-Zugriff: Abweichung bricht den Lauf ab.
+      - name: Check configured environment
+        run: |
+          set -euo pipefail
+          if [ "$TICTACTEST_CONFIGURED_ENVIRONMENT" != "$TICTACTEST_ENVIRONMENT" ]; then
+            echo "::error::vars.TICTACTEST_ENVIRONMENT im Environment staging muss staging sein"
+            exit 1
+          fi
+
       - name: Checkout main with full history
         uses: actions/checkout@v5
         with:

@@ -3,14 +3,22 @@
 
 Subcommands (used by .github/workflows/deploy.yml):
   running    print the publicly reported component versions
-  preflight  check credentials, account and SSM reachability; changes nothing
+  preflight  check credentials, account, the exact EC2 target and SSM reachability;
+             changes nothing
   deploy     send exactly one command, wait for its result, verify over HTTP
 
-The target comes from environment variables, never from the command line. No
-credential, account ID, ARN or raw AWS error message is printed.
+The target comes from environment variables, never from the command line:
+AWS_REGION, AWS_ACCOUNT_ID, TICTACTEST_ENVIRONMENT (staging|prod),
+TICTACTEST_INSTANCE_ID, TICTACTEST_PUBLIC_IP and TICTACTEST_FRONTEND_URL, which
+must be exactly http(s)://TICTACTEST_PUBLIC_IP/. The target binding (324-2) is
+always required; local calls must set the same variables as the workflow. The
+workflow fixes TICTACTEST_ENVIRONMENT to staging; manual local calls may name prod.
+
+No credential, account ID, ARN or raw AWS error message is printed.
 """
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -19,6 +27,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -30,8 +39,11 @@ TERMINAL = {"Success", "Cancelled", "TimedOut", "Failed"}
 PENDING = {"Pending", "InProgress", "Delayed", "Cancelling"}
 EXPIRED = {"ExpiredToken", "ExpiredTokenException", "RequestExpired", "InvalidClientTokenId",
            "UnrecognizedClientException", "AuthFailure", "SignatureDoesNotMatch"}
-RENEW = ("Learner-Lab-Zugangsdaten abgelaufen oder ungueltig. Alle drei Environment-Secrets "
-         "erneuern und danach diesen Release manuell deployen (Run workflow).")
+RENEW = ("Learner-Lab-Zugangsdaten abgelaufen oder ungueltig. Die drei kurzlebigen AWS-Secrets "
+         "nur im GitHub Environment staging (Branchregel main) erneuern, nie als Repository-Secrets; "
+         "prod erhaelt keine AWS-Secrets. Danach diesen Release manuell deployen (Run workflow).")
+ENVIRONMENTS = ("staging", "prod")
+DENIED = ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation")
 
 
 class DeployError(Exception):
@@ -44,7 +56,7 @@ class AwsError(DeployError):
         text = operation + " failed: " + code
         if code in EXPIRED or code == "NoCredentials":
             text += ". " + RENEW
-        elif code in ("AccessDenied", "AccessDeniedException"):
+        elif code in DENIED:
             text += ". Lab-Session beendet oder Recht fehlt; bei beendeter Session: " + RENEW
         super().__init__(text)
 
@@ -56,16 +68,51 @@ def setting(name, pattern):
     return value
 
 
+def environment_name():
+    value = os.environ.get("TICTACTEST_ENVIRONMENT", "")
+    if value not in ENVIRONMENTS:
+        raise DeployError("missing or malformed environment variable TICTACTEST_ENVIRONMENT")
+    return value
+
+
+def public_ip():
+    """The fixed Elastic IPv4 in canonical dotted form, nothing else."""
+    value = os.environ.get("TICTACTEST_PUBLIC_IP", "")
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ValueError:
+        address = None
+    if (address is None or str(address) != value or address.is_unspecified or address.is_loopback
+            or address.is_multicast or address.is_link_local):
+        raise DeployError("missing or malformed environment variable TICTACTEST_PUBLIC_IP")
+    return value
+
+
+def frontend_url():
+    """Exactly http(s)://TICTACTEST_PUBLIC_IP with optional slash: no other host, port, path or user."""
+    address = public_ip()
+    value = os.environ.get("TICTACTEST_FRONTEND_URL", "")
+    try:
+        parts = urllib.parse.urlsplit(value)
+        port = parts.port
+    except ValueError:
+        parts, port = None, None
+    if (parts is None or parts.scheme not in ("http", "https") or parts.netloc != address
+            or parts.hostname != address or port is not None or parts.path not in ("", "/")
+            or value not in (parts.scheme + "://" + address, parts.scheme + "://" + address + "/")):
+        raise DeployError("TICTACTEST_FRONTEND_URL must be exactly http(s)://TICTACTEST_PUBLIC_IP/")
+    return parts.scheme + "://" + address
+
+
 def load_target():
     return {
         "region": setting("AWS_REGION", r"[a-z]{2}(?:-[a-z]+)+-[0-9]"),
         "account": setting("AWS_ACCOUNT_ID", r"[0-9]{12}"),
         "instance": setting("TICTACTEST_INSTANCE_ID", r"i-[0-9a-f]{8,17}"),
+        "environment": environment_name(),
+        "public_ip": public_ip(),
+        "frontend": frontend_url(),
     }
-
-
-def frontend_url():
-    return setting("TICTACTEST_FRONTEND_URL", r"https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/?").rstrip("/")
 
 
 def aws(region, *arguments):
@@ -95,10 +142,33 @@ def aws(region, *arguments):
         raise AwsError(operation, "InvalidResponse") from None
 
 
+def check_instance(target, data):
+    """The EC2 answer must describe exactly the configured, running, correctly tagged instance
+    that still owns the configured Elastic IP; otherwise nothing may be sent."""
+    try:
+        instances = [instance for reservation in data.get("Reservations") or []
+                     for instance in reservation.get("Instances") or []]
+        if len(instances) != 1 or instances[0].get("InstanceId") != target["instance"]:
+            raise DeployError("EC2 does not report exactly the configured instance")
+        instance = instances[0]
+        if (instance.get("State") or {}).get("Name") != "running":
+            raise DeployError("configured instance is not running; is the lab session running?")
+        labels = [tag.get("Value") for tag in instance.get("Tags") or [] if tag.get("Key") == "Environment"]
+        if labels != [target["environment"]]:
+            raise DeployError("instance tag Environment does not match TICTACTEST_ENVIRONMENT; wrong target")
+        if instance.get("PublicIpAddress") != target["public_ip"]:
+            raise DeployError("instance public IPv4 does not match TICTACTEST_PUBLIC_IP; "
+                              "Elastic IP moved or GitHub variables are stale")
+    except (AttributeError, TypeError):
+        raise DeployError("EC2 answer for the configured instance is unusable") from None
+
+
 def preflight(target):
     identity = aws(target["region"], "sts", "get-caller-identity")
     if identity.get("Account") != target["account"]:
         raise DeployError("credentials belong to a different AWS account than expected")
+    check_instance(target, aws(target["region"], "ec2", "describe-instances",
+                               "--instance-ids", target["instance"]))
     # STS still answers after a lab session ended, so also ask for something useful.
     data = aws(target["region"], "ssm", "describe-instance-information",
                "--filters", "Key=InstanceIds,Values=" + target["instance"])
@@ -224,7 +294,7 @@ def verify_public(base, expected, timeout=60, sleep=time.sleep, clock=time.monot
 
 def deploy(version, components, commit):
     target = load_target()
-    base = frontend_url()
+    base = target["frontend"]
     repository = setting("GITHUB_REPOSITORY", r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
     commands = remote_commands(version, components, commit, repository)
     preflight(target)
@@ -262,7 +332,7 @@ def main(argv=None):
             print("backend={backend}\nfrontend={frontend}".format(**versions))
         elif args.action == "preflight":
             preflight(load_target())
-            print("Credentials, account and SSM target are valid")
+            print("Credentials, account, EC2 target binding and SSM target are valid")
         else:
             deploy(args.version, args.components, args.commit)
     except DeployError as error:
