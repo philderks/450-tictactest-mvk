@@ -1,6 +1,18 @@
 # Manuelles TicTacTest-Deployment auf EC2
 
-**Aktueller Stand (23. November 2026):** Auftrag 2 ist technisch abgenommen:
+> **Stand Auftrag 324-2, Teilaufgaben 1–3 (Nachweise vom 2. Dezember 2026):** Es gibt
+> zwei Umgebungen, **staging** und **prod**, mit eigenen OpenTofu-Roots und States unter
+> `infra/envs/`; App-Deploys liefen manuell über SSM. Die GitHub-Actions-Anbindung
+> (Teil 4) ist nicht Teil dieser Abgabe. Einstieg:
+> [Auftrag 324-2 bis Teilaufgabe 3](#auftrag-324-2-bis-teilaufgabe-3).
+>
+> **Alle Befehle mit `tofu -chdir=infra …` weiter unten sind Historie** (Webapp-Auftrag 2
+> und Auftrag 3). Die alte Root `infra/` ist absichtlich gesperrt; diese Befehle
+> scheitern heute sofort. Nicht durch Ersetzen des Pfads «reparieren», insbesondere
+> keine historischen Lösch-/Apply-Befehle: Aktuelle Befehle stehen in
+> [infra/README.md](../infra/README.md).
+
+**Historischer Stand (23. November 2026):** Auftrag 2 ist technisch abgenommen:
 Release `1.2.0` läuft öffentlich auf der vollständig neu aufgebauten EC2 und
 übersteht deren Neustart. Die aktuelle Adresse liefert
 `tofu -chdir=infra output -raw frontend_url`; sie änderte sich beim destroy/apply.
@@ -776,6 +788,11 @@ GitHub-Release-Assets ohne zusätzliches GitHub-Secret. Für ein privates Repo
 müsste der Artefaktzugriff separat entworfen werden.
 
 ### 2. Secrets, Variables und Ablauf der Lab-Zugangsdaten
+
+> Stand Auftrag 3, auf diesem Branch unverändert: `deploy.yml` nutzt weiterhin
+> `learner-lab`. Die Variablen für den manuellen SSM-Lauf auf staging/prod stehen im
+> [Abschnitt 324-2 bis Teilaufgabe 3](#auftrag-324-2-bis-teilaufgabe-3); die
+> GitHub-Neuverknüpfung gehört zu Teil 4.
 
 Eingerichtet ist das GitHub Environment **`learner-lab`** mit einer
 Deployment-Branchregel ausschliesslich für `main`. Der zukünftige vertrauenswürdige
@@ -1563,6 +1580,90 @@ Dienste waren aktiviert, aber ohne Release nicht gestartet.
 
 Von `destroy` bis zur wieder laufenden Version dauerte es rund 3 Minuten.
 
+## Auftrag 324-2 bis Teilaufgabe 3
+
+**Umfang dieser Abgabe:** Auftrag 324-2, **Teilaufgaben 1–3**. Aus der einen
+Lab-Umgebung werden zwei getrennte Ziele: **staging** (die bisherige Umgebung,
+übernommen ohne Ersatz) und **prod** (neu aufgebaut). Infrastruktur-Entscheid,
+State-Übernahme und Isolationsbelege stehen in
+[environments.md, Teil 5](environments.md#teil-5-umsetzung-324-2--staging-und-prod-als-getrennte-roots).
+Hier stehen der **manuelle SSM-Deploy** und seine Grenzen.
+
+**Nicht in dieser Abgabe (Teil 4):** Neuverknüpfung der GitHub Actions mit staging/prod,
+ein Workflow für Environment-Variables und ein live gelaufener Workflow-Nachweis. Der
+vorhandene [deploy.yml](../.github/workflows/deploy.yml) bleibt **unverändert** und
+referenziert weiterhin das Environment `learner-lab`.
+
+| | staging | prod |
+|---|---|---|
+| OpenTofu-Root und eigener State | `infra/envs/staging` | `infra/envs/prod` |
+| Spielseite (HTTP) | <http://184.193.60.208/> | <http://184.192.63.67/> |
+| Stand laut Nachweis vom 2. Dezember 2026 | `1.5.3` / `1.5.3` | `1.5.3` / `1.5.3` |
+| SSH von aussen | TCP/22 nur Admin-/32 | **kein** TCP/22 |
+
+Die öffentlichen Lab-URLs sind nur bei laufender Lab-Session erreichbar. Die Versionen
+in der Tabelle sind der **historische Nachweis vom 2. Dezember 2026**, keine Aussage über
+den heutigen Deploystatus.
+
+### Manueller SSM-Lauf: unterstützte Variablen
+
+Der Deploy braucht weder privaten SSH-Schlüssel noch State oder Plan: Über AWS Systems
+Manager geht ein Befehl an die EC2, die EC2 lädt die veröffentlichten Release-Assets
+selbst. [ssm-deploy.py](../infra/scripts/ssm-deploy.py) liest sein Ziel **nur aus
+Umgebungsvariablen**, nie aus Befehlszeilenargumenten. Auf diesem Branch unterstützt es
+genau diese:
+
+| Variable | Wert für den manuellen Lauf | Verwendet von |
+|---|---|---|
+| `AWS_REGION` | `tofu -chdir=infra/envs/<ziel> output -raw aws_region` | allen AWS-Aufrufen |
+| `AWS_ACCOUNT_ID` | erwartete Konto-ID, vom Betreiber bewusst gesetzt (steht nicht in den Outputs und nicht in dieser Doku) | `preflight` |
+| `TICTACTEST_INSTANCE_ID` | `tofu -chdir=infra/envs/<ziel> output -raw instance_id` | `preflight`, `deploy` |
+| `TICTACTEST_FRONTEND_URL` | `tofu -chdir=infra/envs/<ziel> output -raw frontend_url` | `running`, `deploy` (Versions- und `config.js`-Prüfung) |
+| `GITHUB_REPOSITORY` | `OWNER/REPO`; die EC2 lädt die Betriebswerkzeuge von dort zum Commit aus `--commit` und prüft sie gegen SHA-256 | `deploy` |
+
+AWS-Zugangsdaten kommen aus der normalen AWS-CLI-Konfiguration des Betreibers (temporäre
+Lab-Credentials), nicht aus dem Repository. `<ziel>` ist `staging` oder `prod`; die
+Werte werden **pro Lauf frisch** aus genau diesem Root gelesen, nie aus alten Notizen.
+
+**Was das Skript vor dem Senden tatsächlich prüft** (`preflight`, auch am Anfang von
+`deploy`):
+
+1. **AWS-Konto:** Das STS-Konto der aktuellen Credentials muss `AWS_ACCOUNT_ID`
+   entsprechen.
+2. **Exakt ausgewählte Instanz und SSM Online:** SSM muss für genau die Instanz-ID aus
+   `TICTACTEST_INSTANCE_ID` genau **einen** Eintrag liefern, mit Status `Online`.
+
+Scheitert eine Prüfung, wird **kein** SSM-Befehl gesendet. Danach geht der Befehl nur an
+diese Instanz-ID, und das Skript wartet auf genau diese `CommandId`. Abschliessend prüft
+es öffentlich beide Versionsrouten und die Infrastruktur-`config.js`.
+
+**Grenze:** Das Skript prüft auf diesem Branch **weder** einen EC2-Tag `Environment`
+**noch**, ob die öffentliche IP zur URL passt; eine Variable für den Zielnamen gibt es
+nicht. Dass staging und prod nicht verwechselt werden, hängt hier am ausdrücklichen
+Root-Pfad `infra/envs/<ziel>`, aus dem die Instanz-ID und die URL stammen.
+
+### Tatsächliche Nachweise vom 2. Dezember 2026
+
+Die Deploys wurden **lokal und manuell** aus einem lokalen Werkzeugstand gefahren,
+**nicht** über GitHub Actions.
+
+| Nachweis | Ergebnis |
+|---|---|
+| Übernahme staging | bestehende Umgebung ohne Ersatz übernommen (0 add, 4 change nur Tags, 0 destroy, 5 moved) |
+| prod aufgebaut | eigener Root, eigener State, **5 erstellt** |
+| `v1.5.3` auf prod | veröffentlichter Release, SSM-Befehl **21 s**, beide Versionsrouten `1.5.3` |
+| staging `destroy` und Wiederaufbau | genau die 5 staging-Ressourcen gelöscht, danach 5 erstellt; prod-State unverändert |
+| prod-Probe während der staging-Arbeiten | **20 von 20** Runden erfolgreich (beide Versionen `1.5.3`, `/console/` HTTP 200) |
+| `v1.5.3` auf das neue staging | SSM-Befehl **29 s**, beide Versionsrouten geprüft |
+
+Beim Deploy lief **kein** `tofu`, es entstand **kein** neuer Tag und **kein** neuer
+Release. Einzelheiten: [environments.md, 5.2–5.4](environments.md#54-belege-für-die-isolation).
+
+**Nach einem Wiederaufbau** sind Instanz-ID, Elastic IP und URLs neu: Werte für den
+nächsten manuellen Lauf erneut aus dem Root lesen und den neuen SSH-Hostschlüssel vor
+Tunnel/SSH gegen die AWS-Konsolenausgabe prüfen. Die Lab-Credentials laufen unabhängig
+davon mit der Lab-Session ab.
+
 ## Sources
 
 [1] https://docs.github.com/actions/using-workflows/triggering-a-workflow — GITHUB_TOKEN triggers
@@ -1580,3 +1681,6 @@ Von `destroy` bis zur wieder laufenden Version dauerte es rund 3 Minuten.
 [13] https://docs.github.com/en/rest/git/refs — GitHub REST references and exact tag lookup
 [15] https://docs.github.com/en/rest/git/tags — GitHub REST annotated tag objects
 [16] https://github.com/git/git/blob/master/Documentation/diff-options.adoc — Upstream Git diff NUL and name-status options
+[17] https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment — GitHub Environments
+[18] https://docs.github.com/en/actions/learn-github-actions/variables — GitHub Actions variables (repository vs. environment)
+[19] https://docs.github.com/en/rest/actions/variables — GitHub REST environment variables

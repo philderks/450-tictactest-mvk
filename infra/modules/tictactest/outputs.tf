@@ -1,5 +1,5 @@
 output "instance_id" {
-  description = "ID der von dieser Konfiguration verwalteten Lerninstanz."
+  description = "ID der von dieser Konfiguration verwalteten Instanz."
   value       = aws_instance.server.id
 }
 
@@ -14,7 +14,7 @@ output "instance_profile_role" {
 }
 
 output "public_ip" {
-  description = "Feste Elastic IPv4 fuer SSH; bleibt bei Stop/Start zugeordnet."
+  description = "Feste Elastic IPv4; bleibt bei Stop/Start zugeordnet."
   value       = aws_eip.server.public_ip
   depends_on  = [aws_eip_association.server]
 }

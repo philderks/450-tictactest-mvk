@@ -10,20 +10,14 @@ variable "availability_zone" {
   default     = "us-east-1a"
 }
 
-variable "instance_name" {
-  description = "Name fuer die Lerninstanz und ihre eigenen SSH-Ressourcen."
-  type        = string
-  default     = "tictactest-iac"
-}
-
 variable "instance_type" {
-  description = "Kleine EC2-Instanz fuer den Grundauftrag."
+  description = "EC2-Typ fuer prod; Groesse konfigurierbar innerhalb burstfaehiger t3-Typen."
   type        = string
   default     = "t3.micro"
 
   validation {
-    condition     = contains(["t2.micro", "t3.micro"], var.instance_type)
-    error_message = "Fuer diesen Lernschritt sind nur t2.micro und t3.micro vorgesehen."
+    condition     = contains(["t3.micro", "t3.small", "t3.medium"], var.instance_type)
+    error_message = "Fuer prod sind nur t3.micro, t3.small und t3.medium vorgesehen."
   }
 }
 
@@ -38,21 +32,11 @@ variable "ami_id" {
 }
 
 variable "ssh_public_key_path" {
-  description = "Pfad zum eigenen oeffentlichen Ed25519-Schluessel ausserhalb des Repositorys."
+  description = "Eigener oeffentlicher Ed25519-Schluessel fuer prod (Notzugriff), getrennt von staging."
   type        = string
 
   validation {
     condition     = can(regex("^ssh-ed25519 ", file(pathexpand(var.ssh_public_key_path))))
     error_message = "Der Pfad muss auf eine lesbare oeffentliche Ed25519-.pub-Datei zeigen, nicht auf den privaten Schluessel."
-  }
-}
-
-variable "ssh_allowed_cidr" {
-  description = "Oeffentliche IPv4-Adresse des SSH-Clients mit /32; keine weltweite Freigabe."
-  type        = string
-
-  validation {
-    condition     = can(cidrnetmask(var.ssh_allowed_cidr)) && can(regex("/32$", var.ssh_allowed_cidr))
-    error_message = "SSH muss auf genau eine gueltige IPv4-Adresse mit /32 beschraenkt sein."
   }
 }

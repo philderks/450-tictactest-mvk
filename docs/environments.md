@@ -1,5 +1,14 @@
 # Umgebungskonzept dev / staging / prod (Auftrag 324-1)
 
+> **Stand 2. Dezember 2026:** Teil 1–4 dieses Dokuments sind der **historische
+> Konzeptstand 324-1** und bleiben inhaltlich unverändert («heute» meint dort den
+> 19. November 2026). Was mit 324-2 **Teilaufgaben 1–3** tatsächlich umgesetzt wurde,
+> steht in
+> [Teil 5: Umsetzung 324-2](#teil-5-umsetzung-324-2--staging-und-prod-als-getrennte-roots).
+> Teilaufgabe 4 von 324-2 (GitHub-Actions-Anbindung) ist nicht Teil dieser Abgabe.
+> Die Infrastruktur liegt seither in `infra/modules/tictactest/` und den Roots
+> `infra/envs/staging/` und `infra/envs/prod/`; die Links unten zeigen auf diese Dateien.
+
 Dieses Dokument beantwortet den Konzeptauftrag 324-1: was in TicTacTest heute als
 Umgebung vorhanden ist, was mit 324-2/324-3 umgesetzt werden soll und was nur Konzept
 bleibt. An AWS, Workflows oder Code wurde **nichts** geändert.
@@ -50,7 +59,7 @@ Die Konfiguration ist in öffentlich/geheim aufgeteilt, bleibt aber **ein** Best
 
 | Bestandteil | Konkret bei TicTacTest | Status |
 |---|---|---|
-| **1 Infrastruktur** | EC2 `t3.micro` ([variables.tf](../infra/variables.tf), nur micro-Typen zulässig), Amazon Linux 2023 x86_64, Elastic IP, Security Group: öffentlich TCP/80, TCP/22 nur Admin-/32. Per OpenTofu ([main.tf](../infra/main.tf)), State privat auf dem Admin-Host. [install-runtime.sh](../infra/bootstrap/install-runtime.sh): Java 25 und nginx gepinnt, ttyd 1.7.7 mit SHA-256, zwei systemd-Units (Console, Web). | I |
+| **1 Infrastruktur** | EC2 `t3.micro` (damals `infra/variables.tf`, heute [staging/variables.tf](../infra/envs/staging/variables.tf), nur micro-Typen zulässig), Amazon Linux 2023 x86_64, Elastic IP, Security Group: öffentlich TCP/80, TCP/22 nur Admin-/32. Per OpenTofu (damals `infra/main.tf`, heute [Modul main.tf](../infra/modules/tictactest/main.tf)), State privat auf dem Admin-Host. [install-runtime.sh](../infra/bootstrap/install-runtime.sh): Java 25 und nginx gepinnt, ttyd 1.7.7 mit SHA-256, zwei systemd-Units (Console, Web). | I |
 | **2 Konfiguration – öffentlich** | [nginx.conf](../infra/bootstrap/nginx.conf) mit fünf Routen: `/`, `/version.txt` (Frontend), `/config.js` (aus der Infrastruktur), `/backend-version.txt` (aktiviertes JAR, belegt **nicht** den JVM-Start; dafür Console-Probe), `/console/` (WebSocket auf ttyd `127.0.0.1:7681`). Environment-Variables: Region, Konto-ID, Instanz-ID, Frontend-URL. | I |
 | **2 Konfiguration – geheim** | Drei Secrets für temporäre Lab-Credentials, nur im Deployjob auf `main`. SSH-Key und OpenTofu-State ausserhalb von Git. Die EC2 nutzt `LabInstanceProfile`/`LabRole`. | I |
 | **3 Artefakte** | Pro Release: JAR, Frontend-ZIP, Runtime-ZIP, je mit `.sha256`; Release-Text mit Tag und Commit. Die EC2 lädt die Assets vom Release und prüft Prüfsummen. Zeiger `current` (Backend + Runtime) und `frontend-current`. | I |
@@ -129,7 +138,7 @@ Rollback schnell und belegt ist und Ausfälle akzeptiert werden. So wurde die be
 Umgebung bis 324-1 als Lern- und Nachweisumgebung genutzt. Soll eine Version erst nach
 Abnahme öffentlich werden, braucht es staging vor prod.
 
-### Plenumsinput (eigene Position)
+### Drei Gründe und ein Nachteil
 
 **Drei Gründe für mehrere Umgebungen:**
 
@@ -143,19 +152,6 @@ Abnahme öffentlich werden, braucht es staging vor prod.
 **Ein Nachteil:** Kosten und Pflegeaufwand für ein kleines Spiel ohne Daten. Zudem
 teilen im Learner Lab alle Umgebungen Konto und `LabRole`; die Trennung bleibt teilweise
 organisatorisch.
-
-### Plenumsresultate und Matrix-Vergleich
-
-> Plenumsresultate und Resultate anderer Gruppen liegen **nicht vor**. Die Felder
-> werden nachgetragen; es werden keine Ergebnisse vorweggenommen.
-
-| Punkt | Eintrag |
-|---|---|
-| Vergleichsgruppe | _liegt nicht vor_ |
-| Übereinstimmungen | _liegt nicht vor_ |
-| Unterschiede | _liegt nicht vor_ |
-| Argumente aus dem Plenum | _liegt nicht vor_ |
-| Übernommene Matrix-Zeilen | _liegt nicht vor_ |
 
 ---
 
@@ -539,6 +535,189 @@ flowchart TD
 
 ---
 
+## Teil 5: Umsetzung 324-2 — staging und prod als getrennte Roots
+
+**Stand 2. Dezember 2026.** Grundlage: Auftrag 324-2, PDF Version
+`261119-5779d277-DIRTY-8ccd6a0f` (19.11.2026, 5 Seiten). Dieser Teil beschreibt nur
+tatsächlich ausgeführte und zurückgelesene Schritte. IPs der beiden Spielseiten sind
+bewusst öffentlich; Konto-ID, Zugangsdaten, State-Inhalte und Instanz-IDs stehen hier
+nicht.
+
+**Kurz:** Die bisherige Lab-Umgebung ist jetzt **staging** (übernommen, nicht neu
+gebaut), **prod** ist neu. Beide nutzen **dasselbe Modul**, haben aber **eigene Roots
+und eigene States**. Ein `destroy` von staging hat prod nachweislich nicht berührt.
+Diese Abgabe umfasst **Teilaufgaben 1–3**; die GitHub-Actions-Anbindung (Teil 4) fehlt
+bewusst. Die Promotion nach prod (Gates 2/3) ist **nicht** Teil von 324-2, sondern 324-3.
+
+Die öffentlichen Lab-URLs sind nur bei laufender Lab-Session erreichbar. Alle Belege
+unten sind **historisch vom 2. Dezember 2026**; sie behaupten keinen heutigen Deploystatus.
+
+### 5.1 Entscheid: Wie trennt man zwei Umgebungen in OpenTofu?
+
+**Was:** Drei übliche Varianten, um dieselbe Infrastruktur zweimal zu betreiben.
+**Warum wichtig:** Der State entscheidet, *welche* AWS-Objekte ein `plan`/`destroy`
+betrifft. Wer zwei Umgebungen über denselben State führt, kann mit einem Befehl beide
+treffen.
+
+| Variante | Wie | State | Risiko bei Fehlbedienung |
+|---|---|---|---|
+| **Ein Root + zwei `.tfvars`** | `tofu apply -var-file=prod.tfvars` | **Ein** State, solange kein Backend-Wechsel passiert | `destroy` mit staging-tfvars zeigt auf **denselben** State und damit auch auf prod-Objekte; tfvars ändern nur Eingaben, nicht den State-Ort |
+| **Ein Root + Workspaces** | `tofu workspace select prod` | Ein State **pro Workspace** | Getrennt, aber nur, wenn vorher der **richtige Workspace ausgewählt** ist; die Auswahl ist unsichtbarer Zustand im Verzeichnis |
+| **Ein Modul + zwei kleine Roots** (gewählt) | `tofu -chdir=infra/envs/staging …` bzw. `…/envs/prod` | Ein lokaler State **pro Verzeichnis** | Das Verzeichnis steht im Befehl selbst; ein falsches `-chdir` ist aber weiterhin möglich |
+
+**Wichtig – ehrlich gesagt:** **Keine** dieser Varianten schützt gegen einen `destroy`,
+der tatsächlich im falschen Ziel ausgeführt wird. Gewählt wurde die Root-Variante, weil
+das Ziel im Pfad sichtbar ist, jede Umgebung eigene Ressourcen-IDs, eigene EIP,
+eigene Security Group und einen eigenen State-Lineage hat und weil sich kein
+vergessener Workspace-Zustand einschleichen kann. Zusätzlich schützt bei prod nur der
+AWS-Terminierungsschutz der EC2 (siehe 5.3) – nicht die übrigen prod-Ressourcen.
+
+**Aufwand dieser Wahl:** einmalige Übernahme des bestehenden States (5.2), zwei
+Verzeichnisse mit je `init`, Lockdatei und tfvars, doppelte Pflege der dünnen Root-Dateien.
+Die eigentliche Infrastruktur steht nur einmal im Modul.
+
+**Wie es aufgebaut ist:**
+
+```text
+infra/modules/tictactest/   EC2, Key-Pair, Security Group, EIP, EIP-Zuordnung, Bootstrap
+infra/envs/staging/         Root staging: environment = "staging", moved.tf, eigener State
+infra/envs/prod/            Root prod:    environment = "prod", eigener State
+infra/retired-root.tf       sperrt die alte Root infra/ (siehe 5.2)
+```
+
+| Gehört der Umgebung (eigene Ressource, eigene ID) | Nur gelesen (`data`, geteilt, nie gelöscht) |
+|---|---|
+| EC2, SSH-Key-Pair, Security Group, Elastic IP, EIP-Zuordnung | Standard-VPC, Standard-Subnetz, AMI, `LabInstanceProfile`/`LabRole` |
+
+### 5.2 Übernahme der bestehenden Umgebung als staging
+
+**Was:** Die laufende Lab-Umgebung wurde **ohne Neuaufbau** in den Root
+`infra/envs/staging` übernommen. Ihre Ressourcen hiessen vorher z. B.
+`aws_instance.server`, jetzt `module.tictactest.aws_instance.server`.
+
+**Warum nicht einfach neu bauen?** Gleiche Adresse und unterbrechungsfreier Betrieb.
+Ohne Umbenennung im State hätte OpenTofu «alte Adresse löschen, neue Adresse erstellen»
+geplant.
+
+**`moved` gegenüber `tofu state mv`:**
+
+| | `moved`-Block ([moved.tf](../infra/envs/staging/moved.tf)) | `tofu state mv` |
+|---|---|---|
+| Art | **Deklarativ**, im Code, versioniert und reviewbar | **Sofort und manuell** auf dem State |
+| Sichtbar im Plan | Ja: «has moved to …», zusammen mit allen anderen Änderungen | Nein, wirkt vor dem Plan |
+| Fehler | Plan zeigt sie vor dem Apply | Der State ist bereits verändert |
+
+Gewählt: `moved`, fünf Blöcke für die fünf verwalteten Ressourcen. Datenquellen brauchen
+kein `moved`; sie werden neu gelesen.
+
+**Voraussetzungen und Regeln:**
+
+1. **Sicherung vor Kopie:** Der alte State wurde vor dem Kopieren nach
+   `infra/envs/staging/` ausserhalb von Git gesichert.
+2. **Identischer Bootstrap:** Das Modul rendert dieselbe User Data wie die alte Root.
+   Sonst hätte die Übernahme zusätzlich eine `user_data`-Änderung (Stop/Start) enthalten.
+3. **Alte Root absichtlich gesperrt:** [retired-root.tf](../infra/retired-root.tf)
+   verlangt eine unerfüllbare OpenTofu-Version. `init`/`plan`/`apply`/`destroy` direkt in
+   `infra/` scheitern sofort. Ohne diese Sperre würde ein Plan dort gegen den alten State
+   alle früheren Objekte als «löschen» vorschlagen.
+4. **Keine alten State-Kopien weiterverwenden:** Die Sicherung ist ein datierter
+   Nachweis, kein Arbeitsstand. Nie über einen gültigen State kopieren.
+
+**Beleg (2. Dezember 2026, ursprüngliche Übernahme):**
+
+| Prüfung | Ergebnis |
+|---|---|
+| Plan | **0 add, 4 change, 0 destroy**, dazu **5 moved** |
+| Die 4 Änderungen | nur Tags `Name`/`Environment` an EIP, Security Group, SSH-Key-Pair und EC2 |
+| EIP-Zuordnung | unter den 5 moved, ohne Änderung (nicht taggbar) |
+| AWS-IDs | alle fünf unverändert |
+| Spiel-URL | die ursprüngliche URL blieb gleich |
+| Laufende Versionen | Backend/Frontend `1.5.2`/`1.5.2`, unverändert |
+
+**Bewusst beibehalten:** Der `key_name` des Key-Pairs und der Name der Security Group
+behalten bei staging den Legacy-Stamm. Beide Attribute sind in AWS unveränderlich
+(*ForceNew*): Eine Umbenennung hätte Key-Pair bzw. Security Group und damit die EC2
+ersetzt. Die Umgebung ist stattdessen an den `Name`-/`Environment`-Tags erkennbar.
+
+**Systemdisk:** Beim ersten Übernahme-Apply wurde die Root-Disk bewusst **nicht**
+getaggt, damit der Plan nur die vier Tag-Updates enthielt. Das Taggen folgte als eigener
+Schritt am 2. Dezember 2026, auf dem **neu aufgebauten** staging (5.4) nach dem
+`v1.5.3`-Rollout:
+
+| Prüfung | Ergebnis |
+|---|---|
+| Separater staging-Plan | einziges Update **in-place** an `root_block_device.tags`/`tags_all` (`Environment=staging`, `Name`-Tag der Root-Disk); **kein Ersatz** |
+| Apply und Rücklesen | Plan angewendet; Tags mit `aws ec2 describe-volumes` am Volume bestätigt |
+| prod | Volume trägt `Environment=prod` seit der Erstellung (5.3) |
+| Abschluss | `tofu plan -detailed-exitcode` auf **beiden** Roots mit Exit-Code **0** (keine Abweichung) |
+| Zugang und Versionen | bisheriger privater Tunnel zeigt auf die neue staging-VM, deren ED25519-Hostschlüssel gegen AWS geprüft ist; beide Versionsrouten melden auf beiden Umgebungen `v1.5.3` |
+
+### 5.3 prod neu aufgebaut
+
+**Was:** Root `infra/envs/prod`, ohne `moved` und ohne State-Übernahme.
+**Resultat:** **5 erstellt.**
+
+| Eigenschaft | prod |
+|---|---|
+| SSH-Key-Pair | eigenes, getrennt von staging |
+| Security Group | öffentlich nur TCP/80; **kein TCP/22-Ingress** |
+| Instanz | gleiche Klasse wie staging: `t3.micro`, 8 GiB `gp3`, verschlüsselt |
+| Adresse | eigene Elastic IP, öffentlich `184.192.63.67` |
+| Terminierungsschutz | EC2 `disable_api_termination` gesetzt und über AWS zurückgelesen |
+| Grösse | pro Root konfigurierbar (`instance_type`; prod lässt `t3.micro`–`t3.medium` zu) |
+
+**Grenze des Terminierungsschutzes:** Er ist eine **AWS-Einstellung der EC2**, kein
+OpenTofu-`prevent_destroy`. Er verhindert das Terminieren der Instanz über die API;
+EIP, Security Group und Key-Pair schützt er **nicht**, und er hindert OpenTofu nicht
+daran, einen Löschplan zu erstellen.
+
+### 5.4 Belege für die Isolation
+
+**Frage:** Kann man staging komplett abbauen, ohne dass prod etwas merkt?
+
+| # | Schritt (2. Dezember 2026) | Ergebnis |
+|---|---|---|
+| 1 | Bereits veröffentlichten Release `v1.5.3` manuell über den bestehenden SSM-Weg auf **prod** deployt; kein `tofu`, keine Infrastrukturänderung | SSM-Befehl **21 s**; beide Versionsrouten melden `1.5.3` |
+| 2 | **staging `destroy`**, 12:56:46–12:57:27 UTC | Exakt die **5 staging-IDs** gelöscht; IDs und State-Lineage von prod waren getrennt; staging-State danach leer; alte VM `terminated`, alte EIP nicht mehr vorhanden |
+| 3 | staging-Wiederaufbau | **5 erstellt**, Infrastruktur um **12:57:58 UTC** fertig |
+| 4 | prod-Probe während der staging-Arbeiten | **20 erfolgreiche Runden, keine fehlgeschlagene**; jede Runde: beide Versionsabfragen `1.5.3` und HTTP 200 für `/console/`; Abstand ungefähr 3 s, **nicht lückenlos garantiert**. prod-State unverändert |
+| 5 | `v1.5.3` manuell über SSM auf das neue staging | Neue IP `184.193.60.208`; SSM **29 s**; beide Versionsrouten geprüft |
+
+- Es wurde **kein neuer Tag und kein neuer Release** erstellt; zum Prüfzeitpunkt liefen
+  beide Umgebungen mit denselben veröffentlichten Assets unter getrennten URLs.
+- Der private Admin-Tunnel zu staging wurde auf die neue Adresse umgestellt, nachdem der
+  neue SSH-Hostschlüssel gegen die AWS-Konsolenausgabe geprüft war.
+- Die Deploys sind als manuelle SSM-Läufe belegt, nicht als automatische
+  GitHub-Deployments (Variablen und tatsächlich geprüfte Punkte in
+  [deployment.md](deployment.md#auftrag-324-2-bis-teilaufgabe-3)).
+
+### 5.5 Was diese Abgabe nicht umsetzt
+
+| Thema | Stand |
+|---|---|
+| GitHub-Actions-Neuverknüpfung mit staging/prod, Variable-Workflow, live Workflow-Nachweis | 324-2 **Teil 4**, nicht in dieser Abgabe; `deploy.yml` bleibt unverändert mit Environment `learner-lab` |
+| prod-Deployjob, prod-Secrets, Promotion | **nicht vorhanden**, Auftrag 324-3 |
+| Zugriffsbeschränkung staging, Banner | weiter **P** aus Teil 2 |
+
+### 5.6 Merksätze
+
+- **State vs. Cloud:** Der State ist OpenTofus Notizzettel, welche AWS-Objekte zu
+  welcher Adresse gehören. Die Cloud ist die Wirklichkeit. Zwei Umgebungen brauchen zwei
+  Notizzettel.
+- **Plan vs. Apply:** `plan` zeigt, was passieren *würde*; erst `apply` ändert AWS. Ein
+  guter Plan ist kein Beleg für ein Resultat.
+- **Provision vs. Deploy:** `tofu apply` baut die Maschine; der manuelle SSM-Deploy
+  wählt die App-Version darauf. Ein Release braucht kein Apply.
+- **Variable vs. Secret:** Variablen sind lesbare Zielangaben (Region, Instanz-ID, URL)
+  und kommen aus dem Root des Ziels; Secrets sind Zugangsdaten und werden nie ausgegeben.
+- **Ziel im Pfad:** Wer staging meint, liest Outputs aus `infra/envs/staging`, wer prod
+  meint, aus `infra/envs/prod`. Der SSM-Preflight auf diesem Branch prüft Konto und
+  Instanz-ID, aber keinen Zielnamen.
+- **Nachweis vs. Ist:** Ein belegter Deploy vom 2. Dezember sagt nichts darüber, was
+  heute läuft; Lab-URLs antworten nur bei laufender Session.
+
+---
+
 ## Quellen
 
 - Auftrag 324-1: «Warum mehrere Umgebungen? – Umgebungskonzept für TicTacTest»,
@@ -553,8 +732,15 @@ flowchart TD
   [deploy.yml](../.github/workflows/deploy.yml),
   [plan-release-deploy.py](../scripts/plan-release-deploy.py) (Z. 71–106, 240–246,
   262–286, 289–326), [nginx.conf](../infra/bootstrap/nginx.conf),
-  [variables.tf](../infra/variables.tf),
+  damals `infra/variables.tf` (heute [staging/variables.tf](../infra/envs/staging/variables.tf)),
   [install-runtime.sh](../infra/bootstrap/install-runtime.sh)
 - [The Twelve-Factor App (de)](https://12factor.net/de/): III Konfiguration, X Dev-Prod-Vergleichbarkeit
 - [git-cherry-pick](https://git-scm.com/docs/git-cherry-pick)
 - [GitHub Docs: Managing releases in a repository](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+- Auftrag 324-2, PDF Version `261119-5779d277-DIRTY-8ccd6a0f`, 19. November 2026, 5 Seiten
+- [OpenTofu: Refactoring (`moved` blocks)](https://opentofu.org/docs/language/modules/develop/refactoring/)
+- [OpenTofu: `tofu state mv`](https://opentofu.org/docs/cli/commands/state/mv/)
+- [OpenTofu: Workspaces](https://opentofu.org/docs/language/state/workspaces/)
+- [OpenTofu: `lifecycle` / `prevent_destroy`](https://opentofu.org/docs/language/meta-arguments/lifecycle/)
+- [AWS EC2: Termination protection](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/Using_ChangingDisableAPITermination.html)
+- [GitHub Docs: Managing environments for deployment](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment)
