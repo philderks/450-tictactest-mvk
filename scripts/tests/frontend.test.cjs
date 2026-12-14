@@ -73,3 +73,7 @@ test('the page shares one green accent across heading, links and field numbers',
   assert.match(css, /a \{[^}]*color:\s*var\(--accent\)/);
   assert.match(css, /\.positions \{[^}]*color:\s*var\(--accent\)/);
 });
+test('explains both terminal symbols before the first move', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  assert.match(html, /CROSS.*CIRCLE/);
+});

@@ -6,6 +6,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-14
+
+### Changed
+- Web-Konsole erklärt CROSS und CIRCLE vor dem ersten Zug. Release-Pipeline prüft beide Umgebungen und befördert geprüfte Artefakte nach prod.
+
 ## [1.5.3] - 2026-11-24
 
 ### Changed
