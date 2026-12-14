@@ -6,6 +6,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-14
+
+### Changed
+- Abnahmekandidat für den Überspringen-Test: Feldübersicht mit einsbasierter Nummerierung. Nicht für prod.
+
 ## [1.6.0] - 2026-12-14
 
 ### Changed
