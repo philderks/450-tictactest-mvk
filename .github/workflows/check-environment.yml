@@ -1,0 +1,98 @@
+name: Check environment
+
+# Manuelle, rein lesende Prüfung der öffentlichen Zielvariablen eines GitHub Environments.
+# Kein Checkout, keine Secrets, kein AWS, keine Schreibrechte. Der Job deklariert das
+# Environment und kann dadurch einen GitHub-Deployment-Eintrag erzeugen, ändert aber nichts in AWS.
+# Das Environment muss vorher existieren (angelegt von ops, Werte per
+# infra/scripts/sync-github-environment.py); der Name ist auf zwei Literale abgebildet.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Zu prüfendes GitHub Environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - prod
+
+permissions: {}
+
+jobs:
+  check:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (inputs.environment == 'staging' || inputs.environment == 'prod')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.environment == 'prod' && 'prod' || 'staging' }}
+    env:
+      SELECTED_ENVIRONMENT: ${{ inputs.environment }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      TICTACTEST_ENVIRONMENT: ${{ vars.TICTACTEST_ENVIRONMENT }}
+      TICTACTEST_INSTANCE_ID: ${{ vars.TICTACTEST_INSTANCE_ID }}
+      TICTACTEST_PUBLIC_IP: ${{ vars.TICTACTEST_PUBLIC_IP }}
+      TICTACTEST_FRONTEND_URL: ${{ vars.TICTACTEST_FRONTEND_URL }}
+      TICTACTEST_CONSOLE_URL: ${{ vars.TICTACTEST_CONSOLE_URL }}
+      TICTACTEST_BACKEND_VERSION_URL: ${{ vars.TICTACTEST_BACKEND_VERSION_URL }}
+    steps:
+      - name: Check public target variables
+        shell: python
+        run: |
+          import ipaddress
+          import os
+          import re
+          import sys
+
+          NAMES = ("AWS_REGION", "AWS_ACCOUNT_ID", "TICTACTEST_ENVIRONMENT", "TICTACTEST_INSTANCE_ID",
+                   "TICTACTEST_PUBLIC_IP", "TICTACTEST_FRONTEND_URL", "TICTACTEST_CONSOLE_URL",
+                   "TICTACTEST_BACKEND_VERSION_URL")
+
+
+          def fail(message):
+              print("::error::" + message)
+              sys.exit(1)
+
+
+          selected = os.environ.get("SELECTED_ENVIRONMENT", "")
+          if selected not in ("staging", "prod"):
+              fail("Auswahl muss staging oder prod sein")
+          values = {name: os.environ.get(name, "") for name in NAMES}
+          missing = [name for name in NAMES if not values[name]]
+          if missing:
+              fail("Variablen fehlen: " + ", ".join(missing))
+          if values["TICTACTEST_ENVIRONMENT"] != selected:
+              fail("TICTACTEST_ENVIRONMENT passt nicht zum gewaehlten Environment")
+          if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]", values["AWS_REGION"]):
+              fail("AWS_REGION ist ungueltig")
+          if not re.fullmatch(r"[0-9]{12}", values["AWS_ACCOUNT_ID"]):
+              fail("AWS_ACCOUNT_ID ist ungueltig")
+          if not re.fullmatch(r"i-[0-9a-f]{8,17}", values["TICTACTEST_INSTANCE_ID"]):
+              fail("TICTACTEST_INSTANCE_ID ist ungueltig")
+          ip = values["TICTACTEST_PUBLIC_IP"]
+          try:
+              address = ipaddress.IPv4Address(ip)
+          except ValueError:
+              fail("TICTACTEST_PUBLIC_IP ist keine IPv4-Adresse")
+          if (str(address) != ip or address.is_unspecified or address.is_loopback
+                  or address.is_multicast or address.is_link_local):
+              fail("TICTACTEST_PUBLIC_IP ist keine kanonische oeffentliche IPv4-Adresse")
+          frontend = values["TICTACTEST_FRONTEND_URL"]
+          scheme = frontend.split("://", 1)[0]
+          if scheme not in ("http", "https") or frontend not in (scheme + "://" + ip, scheme + "://" + ip + "/"):
+              fail("TICTACTEST_FRONTEND_URL muss exakt http(s)://TICTACTEST_PUBLIC_IP/ sein")
+          base = scheme + "://" + ip
+          if values["TICTACTEST_CONSOLE_URL"] != base + "/console/":
+              fail("TICTACTEST_CONSOLE_URL passt nicht zu TICTACTEST_PUBLIC_IP")
+          if values["TICTACTEST_BACKEND_VERSION_URL"] != base + "/backend-version.txt":
+              fail("TICTACTEST_BACKEND_VERSION_URL passt nicht zu TICTACTEST_PUBLIC_IP")
+
+          # Nur validierte, nicht geheime Werte; die Kontonummer wird nicht ausgegeben.
+          shown = dict(values, AWS_ACCOUNT_ID="gesetzt (12 Ziffern, nicht ausgegeben)")
+          lines = ["## Environment " + selected + " geprueft"] + ["- " + name + ": " + shown[name] for name in NAMES]
+          print("\n".join(lines))
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as handle:
+                  handle.write("\n".join(lines) + "\n")

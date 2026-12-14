@@ -14,6 +14,14 @@ import org.junitpioneer.jupiter.StdOut;
 class HumanPlayerTest {
 
 	@Test
+	@StdIo({"9", "4"})
+	void play_namesTheRejectedField(StdOut out) {
+		var player = new HumanPlayer();
+		assertThat(player.play(new Stone[TicTacToeMain.BOARD_SIZE], Stone.CROSS)).isEqualTo(4);
+		assertThat(out.capturedString()).contains("Field 9 is not available.");
+	}
+
+	@Test
 	void play_readsConsecutiveMoves_whenAllInputIsAvailableAtOnce() {
 		var input = new ByteArrayInputStream("4\n8\n".getBytes(StandardCharsets.UTF_8));
 		var player = new HumanPlayer(input);

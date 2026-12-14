@@ -16,9 +16,26 @@ SCRIPT = ROOT / "infra/scripts/ssm-deploy.py"
 COMMIT = "a" * 40
 COMMAND = "11111111-2222-3333-4444-555555555555"
 INSTANCE = "i-0123456789abcdef0"
+PROD_INSTANCE = "i-0fedcba9876543210"
+IP = "192.0.2.1"
+PROD_IP = "198.51.100.7"
 ENV = {"AWS_REGION": "us-east-1", "AWS_ACCOUNT_ID": "123456789012", "TICTACTEST_INSTANCE_ID": INSTANCE,
+       "TICTACTEST_ENVIRONMENT": "staging", "TICTACTEST_PUBLIC_IP": IP,
        "TICTACTEST_FRONTEND_URL": "http://192.0.2.1/", "GITHUB_REPOSITORY": "o/r"}
-TARGET = {"region": "us-east-1", "account": "123456789012", "instance": INSTANCE}
+TARGET = {"region": "us-east-1", "account": "123456789012", "instance": INSTANCE,
+          "environment": "staging", "public_ip": IP, "frontend": "http://192.0.2.1"}
+IDENTITY = {"Account": "123456789012"}
+ONLINE = {"InstanceInformationList": [{"InstanceId": INSTANCE, "PingStatus": "Online"}]}
+
+
+def described(instance=INSTANCE, state="running", environment="staging", ip=IP, extra_tags=()):
+    tags = [{"Key": "Project", "Value": "TicTacTest"}]
+    if environment is not None:
+        tags.append({"Key": "Environment", "Value": environment})
+    instance_data = {"InstanceId": instance, "State": {"Name": state}, "Tags": tags + list(extra_tags)}
+    if ip is not None:
+        instance_data["PublicIpAddress"] = ip
+    return {"Reservations": [{"Instances": [instance_data]}]}
 
 
 def load():
@@ -104,21 +121,53 @@ class AwsTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, code)
                 self.assertNotIn("PRIVATE", str(caught.exception))
 
+    def test_renewal_text_covers_both_environments(self):
+        m = load()
+        self.assertIn("GitHub Environment", m.RENEW)
+        self.assertIn("nie als Repository-Secrets", m.RENEW)
+        self.assertIn("staging oder prod", m.RENEW)
+        self.assertNotIn("learner-lab", m.RENEW)
+
     def test_preflight_checks_account_and_online_target(self):
-        online = {"InstanceInformationList": [{"InstanceId": INSTANCE, "PingStatus": "Online"}]}
         for identity, info, ok in (
-                ({"Account": "123456789012"}, online, True),
-                ({"Account": "999999999999"}, online, False),
-                ({"Account": "123456789012"}, {"InstanceInformationList": []}, False),
-                ({"Account": "123456789012"}, {"InstanceInformationList": [
+                (IDENTITY, ONLINE, True),
+                ({"Account": "999999999999"}, ONLINE, False),
+                (IDENTITY, {"InstanceInformationList": []}, False),
+                (IDENTITY, {"InstanceInformationList": [
                     {"InstanceId": INSTANCE, "PingStatus": "ConnectionLost"}]}, False)):
             m = load()
-            with self.subTest(ok=ok), mock.patch.object(m, "aws", side_effect=[identity, info]):
+            with self.subTest(ok=ok), mock.patch.object(m, "aws", side_effect=[identity, described(), info]) as fake:
                 if ok:
                     m.preflight(TARGET)
+                    self.assertEqual(fake.call_args_list[1].args,
+                                     ("us-east-1", "ec2", "describe-instances", "--instance-ids", INSTANCE))
                 else:
                     with self.assertRaises(m.DeployError):
                         m.preflight(TARGET)
+
+    def test_preflight_requires_exact_ec2_binding_before_ssm(self):
+        for name, answer in (
+                ("prod instance", described(instance=PROD_INSTANCE, environment="prod", ip=PROD_IP)),
+                ("prod label", described(environment="prod")),
+                ("no label", described(environment=None)),
+                ("two labels", described(extra_tags=[{"Key": "Environment", "Value": "prod"}])),
+                ("label case", described(environment="Staging")),
+                ("eip moved", described(ip=PROD_IP)),
+                ("no public ip", described(ip=None)),
+                ("stopped", described(state="stopped")),
+                ("not found", {"Reservations": []}),
+                ("two instances", {"Reservations": described()["Reservations"] * 2}),
+                ("garbage", {"Reservations": "x"}),
+                ("list", [])):
+            m = load()
+            with self.subTest(name=name), mock.patch.object(m, "aws", side_effect=[IDENTITY, answer, ONLINE]) as fake:
+                with self.assertRaises(m.DeployError):
+                    m.preflight(TARGET)
+                self.assertEqual(fake.call_count, 2)
+
+    def test_ec2_permission_denial_is_explained(self):
+        error = load().AwsError("ec2 describe-instances", "UnauthorizedOperation")
+        self.assertIn("erneuern", str(error))
 
 
 class WaitTests(unittest.TestCase):
@@ -220,10 +269,107 @@ class DeployTests(unittest.TestCase):
             with self.subTest(name=name), mock.patch.dict(os.environ, dict(ENV, **{name: bad})):
                 with self.assertRaises(m.DeployError):
                     m.load_target()
-        for bad in ("file:///etc/passwd", "http://a/b", "http://u@h/", ""):
+        for bad in ("file:///etc/passwd", "http://a/b", "http://u@h/", "", "http://192.0.2.2/",
+                    "http://192.0.2.1:8080/", "http://192.0.2.1/x", "http://192.0.2.1.evil.test/",
+                    "http://u@192.0.2.1/", "http://192.0.2.1/?", "http://192.0.2.1/#", "http://192.0.2.1//",
+                    "HTTP://192.0.2.1/", "ftp://192.0.2.1/", " http://192.0.2.1/", "http://192.0.2.1/\n",
+                    "http://example.test/", "http://[::1]/"):
             with self.subTest(bad=bad), mock.patch.dict(os.environ, dict(ENV, TICTACTEST_FRONTEND_URL=bad)):
                 with self.assertRaises(m.DeployError):
                     m.frontend_url()
+                with self.assertRaises(m.DeployError):
+                    m.load_target()
+        for good, base in (("http://192.0.2.1/", "http://192.0.2.1"), ("http://192.0.2.1", "http://192.0.2.1"),
+                           ("https://192.0.2.1/", "https://192.0.2.1")):
+            with self.subTest(good=good), mock.patch.dict(os.environ, dict(ENV, TICTACTEST_FRONTEND_URL=good)):
+                self.assertEqual(m.frontend_url(), base)
+        with mock.patch.dict(os.environ, ENV):
+            self.assertEqual(m.load_target(), TARGET)
+
+    def test_binding_values_are_required(self):
+        m = load()
+        for name, bad in (("TICTACTEST_ENVIRONMENT", None), ("TICTACTEST_ENVIRONMENT", ""),
+                          ("TICTACTEST_ENVIRONMENT", "dev"), ("TICTACTEST_ENVIRONMENT", "Staging"),
+                          ("TICTACTEST_ENVIRONMENT", "staging "), ("TICTACTEST_PUBLIC_IP", None),
+                          ("TICTACTEST_PUBLIC_IP", ""), ("TICTACTEST_PUBLIC_IP", "192.0.2.01"),
+                          ("TICTACTEST_PUBLIC_IP", "192.0.2.1 "), ("TICTACTEST_PUBLIC_IP", "0.0.0.0"),
+                          ("TICTACTEST_PUBLIC_IP", "127.0.0.1"), ("TICTACTEST_PUBLIC_IP", "169.254.169.254"),
+                          ("TICTACTEST_PUBLIC_IP", "::1"), ("TICTACTEST_PUBLIC_IP", "example.test")):
+            with self.subTest(name=name, bad=bad), mock.patch.dict(os.environ, ENV):
+                if bad is None:
+                    del os.environ[name]
+                else:
+                    os.environ[name] = bad
+                with self.assertRaises(m.DeployError):
+                    m.load_target()
+
+
+class WrongTargetTests(unittest.TestCase):
+    """End-to-end through main: a wrong or incomplete target never reaches send-command."""
+
+    def run_deploy(self, environment, answers):
+        m = load()
+        calls = []
+
+        def fake_aws(region, *arguments):
+            calls.append(arguments)
+            return answers[" ".join(arguments[:2])]
+
+        err = io.StringIO()
+        present = {key: value for key, value in environment.items() if value is not None}
+        with mock.patch.dict(os.environ, present), mock.patch.object(m, "aws", side_effect=fake_aws), \
+                mock.patch.object(m, "send") as sender, mock.patch.object(m, "public_versions") as versions, \
+                mock.patch.object(m, "fetch_text") as fetch, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            for name in set(environment) - set(present):
+                os.environ.pop(name, None)
+            code = m.main(["deploy", "1.3.0", "--components", "both", "--commit", COMMIT])
+        sender.assert_not_called()
+        versions.assert_not_called()
+        fetch.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", err.getvalue())
+        self.assertNotIn("123456789012", err.getvalue())
+        return calls, err.getvalue()
+
+    def answers(self, ec2):
+        return {"sts get-caller-identity": IDENTITY, "ec2 describe-instances": ec2,
+                "ssm describe-instance-information": ONLINE}
+
+    def test_prod_instance_with_staging_url_and_label_is_stopped(self):
+        environment = dict(ENV, TICTACTEST_INSTANCE_ID=PROD_INSTANCE)
+        calls, err = self.run_deploy(environment, self.answers(
+            described(instance=PROD_INSTANCE, environment="prod", ip=PROD_IP)))
+        self.assertIn(("ec2", "describe-instances", "--instance-ids", PROD_INSTANCE), calls)
+        self.assertIn("Environment", err)
+        self.assertNotIn(("ssm", "describe-instance-information"), [c[:2] for c in calls])
+
+    def test_moved_elastic_ip_is_stopped(self):
+        _, err = self.run_deploy(ENV, self.answers(described(ip=PROD_IP)))
+        self.assertIn("TICTACTEST_PUBLIC_IP", err)
+
+    def test_missing_values_stop_before_any_aws_call(self):
+        for name in ("TICTACTEST_ENVIRONMENT", "TICTACTEST_PUBLIC_IP", "TICTACTEST_FRONTEND_URL"):
+            with self.subTest(name=name):
+                calls, _ = self.run_deploy(dict(ENV, **{name: None}), self.answers(described()))
+                self.assertEqual(calls, [])
+
+    def test_url_of_other_environment_stops_before_any_aws_call(self):
+        calls, _ = self.run_deploy(dict(ENV, TICTACTEST_FRONTEND_URL="http://" + PROD_IP + "/"),
+                                   self.answers(described()))
+        self.assertEqual(calls, [])
+
+    def test_preflight_subcommand_uses_the_same_binding(self):
+        m = load()
+        with mock.patch.dict(os.environ, ENV), \
+                mock.patch.object(m, "aws", side_effect=[IDENTITY, described(environment="prod"), ONLINE]), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(m.main(["preflight"]), 1)
+        with mock.patch.dict(os.environ, ENV), \
+                mock.patch.object(m, "aws", side_effect=[IDENTITY, described(), ONLINE]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.main(["preflight"]), 0)
+        self.assertIn("EC2 target binding", out.getvalue())
 
 
 class VerifyTests(unittest.TestCase):
