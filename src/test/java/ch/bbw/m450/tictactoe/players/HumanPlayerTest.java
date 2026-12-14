@@ -14,6 +14,14 @@ import org.junitpioneer.jupiter.StdOut;
 class HumanPlayerTest {
 
 	@Test
+	@StdIo({" 4 ", "8"})
+	void play_acceptsFieldNumberWithSurroundingSpaces(StdOut out) {
+		var player = new HumanPlayer();
+		assertThat(player.play(new Stone[TicTacToeMain.BOARD_SIZE], Stone.CROSS)).isEqualTo(4);
+		assertThat(out.capturedString()).doesNotContain("Invalid input");
+	}
+
+	@Test
 	@StdIo({"9", "4"})
 	void play_namesTheRejectedField(StdOut out) {
 		var player = new HumanPlayer();
