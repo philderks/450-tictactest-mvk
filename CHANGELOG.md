@@ -6,6 +6,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-14
+
+### Fixed
+- Übersicht zeigt 0 bis 8 mit klar getrennten Spalten. Das Terminal nennt bei einem ungültigen Zug die betroffene Feldnummer.
+
 ## [1.7.0] - 2026-12-14
 
 ### Changed

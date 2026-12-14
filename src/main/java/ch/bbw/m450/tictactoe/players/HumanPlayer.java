@@ -32,7 +32,7 @@ public class HumanPlayer implements TicTacToePlayer {
 				if (position >= 0 && position < board.length && board[position] == null) {
 					return position;
 				}
-				System.out.println("Choose a free field from 0 to 8.");
+				System.out.println("Field " + position + " is not available. Choose a free field from 0 to 8.");
 			} catch (NumberFormatException e) {
 				System.out.println("Invalid input. Enter a number from 0 to 8.");
 			}

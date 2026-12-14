@@ -77,3 +77,8 @@ test('explains both terminal symbols before the first move', () => {
   const html = fs.readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
   assert.match(html, /CROSS.*CIRCLE/);
 });
+test('the field legend matches the zero-based Java prompt', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  const legend = html.match(/<pre[^>]+>([^<]+)<\/pre>/)[1];
+  assert.equal(legend.trim().split(/\s+/).join(''), '012345678');
+});
