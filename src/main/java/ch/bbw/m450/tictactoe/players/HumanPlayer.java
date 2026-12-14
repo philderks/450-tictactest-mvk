@@ -28,7 +28,7 @@ public class HumanPlayer implements TicTacToePlayer {
 		while (true) {
 			System.out.println(TicTacToeMain.toString(board) + "where to put the next " + colorToPlay + "? (0-8): ");
 			try {
-				var position = Integer.parseInt(scanner.nextLine());
+				var position = Integer.parseInt(scanner.nextLine().strip());
 				if (position >= 0 && position < board.length && board[position] == null) {
 					return position;
 				}
