@@ -6,6 +6,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-14
+
+### Changed
+- Negativtest für staging: Versionsanzeige absichtlich ausgeblendet, damit der Browser-Smoke fehlschlägt. Nicht für prod.
+
 ## [1.8.0] - 2026-12-14
 
 ### Fixed
