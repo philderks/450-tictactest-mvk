@@ -82,3 +82,8 @@ test('the field legend matches the zero-based Java prompt', () => {
   const legend = html.match(/<pre[^>]+>([^<]+)<\/pre>/)[1];
   assert.equal(legend.trim().split(/\s+/).join(''), '012345678');
 });
+test('shows frontend version and describes the console reconnect prompt', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../frontend/index.html'), 'utf8');
+  assert.doesNotMatch(html, /id="frontend-version"[^>]*display:none/);
+  assert.match(html, /reconnect/i);
+});

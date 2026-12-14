@@ -6,6 +6,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-14
+
+### Fixed
+- Die Versionsanzeige ist wieder sichtbar. Die Anleitung erklärt den Reconnect-Hinweis der Web-Konsole.
+
 ## [1.9.0] - 2026-12-14
 
 ### Changed
