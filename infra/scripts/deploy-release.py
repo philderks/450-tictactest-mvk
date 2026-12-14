@@ -380,6 +380,11 @@ def ensure_component_directory(path):
     validate_component_directory(path)
 
 
+def verify_pins(expected, observed):
+    if len(expected) != 3 or expected != observed:
+        raise ValueError("Release digests differ from expected JAR, runtime or frontend")
+
+
 def deploy(version, components="both"):
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
         raise ValueError("version must be strict MAJOR.MINOR.PATCH (without v)")
@@ -453,51 +458,73 @@ def deploy(version, components="both"):
         if active[UNITS[1]]:
             probe_loaded_layout()
         ensure_component_directory(APP / "deployments")
+        # The planner pins both components, including an unchanged or cached one.
+        manifest = json.loads(os.environ["TICTACTEST_MANIFEST"]) if "TICTACTEST_MANIFEST" in os.environ else None
+        versions = dict.fromkeys(("backend", "frontend"), version)
+        if manifest is not None:
+            if previous_versions != manifest["before"]:
+                raise ValueError("Running versions changed under the deployment lock")
+            versions = manifest["versions"]
+            for component in ("backend", "frontend"):
+                if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", versions[component]):
+                    raise ValueError("Invalid target version")
+                if component not in selected and versions[component] != previous_versions[component]:
+                    raise ValueError("Expected change to an unselected component")
         roots = {}
         missing = []
         for component in selected:
             root = APP / "deployments" / component
             ensure_component_directory(root)
-            roots[component] = root / version
+            roots[component] = root / versions[component]
             if os.path.lexists(roots[component]):
-                validate_cache(roots[component], component, version)
+                validate_cache(roots[component], component, versions[component])
             else:
                 missing.append(component)
-        jar_name = "tictactest-" + version + ".jar"
+        jar_name = "tictactest-" + versions["backend"] + ".jar"
         with tempfile.TemporaryDirectory(prefix=".staging-", dir=str(APP / "deployments")) as temp:
             stage = Path(temp)
-            artifacts = []
+            artifacts = {}
             if "backend" in missing:
-                artifacts += [jar_name, "tictactest-runtime-" + version + ".zip"]
+                be = versions["backend"]
+                artifacts.update({jar_name: be, "tictactest-runtime-" + be + ".zip": be})
             if "frontend" in missing:
-                artifacts += ["tictactest-frontend-" + version + ".zip"]
-            for name in artifacts:
+                fe = versions["frontend"]
+                artifacts["tictactest-frontend-" + fe + ".zip"] = fe
+            for name, source_version in artifacts.items():
                 for asset in (name, name + ".sha256"):
-                    download(REPOSITORY + "/releases/download/v" + version + "/" + asset, stage / asset)
+                    download(REPOSITORY + "/releases/download/v" + source_version + "/" + asset, stage / asset)
             # No extraction until ALL selected downloads have passed their checksum.
             for name in artifacts:
                 verify_checksum(stage / name)
             for component in missing:
+                component_version = versions[component]
                 content = stage / component
                 content.mkdir(mode=0o755)
                 content.chmod(0o755)
                 if component == "backend":
                     shutil.copyfile(stage / jar_name, content / jar_name)
                     (content / jar_name).chmod(0o644)
-                    extract_archive(stage / ("tictactest-runtime-" + version + ".zip"), content / "runtime", CONTENTS["runtime"])
+                    extract_archive(stage / ("tictactest-runtime-" + component_version + ".zip"), content / "runtime", CONTENTS["runtime"])
                     metadata = manifest_version(content / jar_name)
                 else:
-                    extract_archive(stage / ("tictactest-frontend-" + version + ".zip"), content / "frontend", CONTENTS["frontend"])
+                    extract_archive(stage / ("tictactest-frontend-" + component_version + ".zip"), content / "frontend", CONTENTS["frontend"])
                     metadata = (content / "frontend/version.txt").read_text().strip()
-                if metadata != version:
+                if metadata != component_version:
                     raise ValueError("Packaged version metadata does not match requested release")
-                names = ([jar_name, "tictactest-runtime-" + version + ".zip"] if component == "backend"
-                         else ["tictactest-frontend-" + version + ".zip"])
-                write_receipt(content, component, version, {name: hashlib.sha256((stage / name).read_bytes()).hexdigest() for name in names})
+                names = ([jar_name, "tictactest-runtime-" + component_version + ".zip"] if component == "backend"
+                         else ["tictactest-frontend-" + component_version + ".zip"])
+                write_receipt(content, component, component_version, {name: hashlib.sha256((stage / name).read_bytes()).hexdigest() for name in names})
+            if manifest is not None:
+                observed = {}
+                for component in ("backend", "frontend"):
+                    path = stage / component if component in missing else roots.get(component) or previous_paths[component]
+                    observed.update(json.loads((path / ".receipt.json").read_text())["artifacts"])
+                verify_pins(manifest["assets"], observed)
+                print("Verified SHA-256:", json.dumps(observed, sort_keys=True))
             for component in missing:
                 os.rename(stage / component, roots[component])
-        backend_version = version if "backend" in selected else previous_versions["backend"]
-        frontend_version = version if "frontend" in selected else previous_versions["frontend"]
+        backend_version = versions["backend"] if "backend" in selected else previous_versions["backend"]
+        frontend_version = versions["frontend"] if "frontend" in selected else previous_versions["frontend"]
         activated = []
         try:
             if "backend" in selected:

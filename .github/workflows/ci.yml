@@ -3,13 +3,20 @@ name: CI
 on:
   # nur Branches - Release-Tags (v*) laufen über release.yml
   push:
-    branches: [ '**' ]
+    branches: [ '**', '!gh-pages', '!hotfix/**' ]
+    paths-ignore: ['docs/**', '*.md']
   pull_request:
     branches: [ main ]
+    paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   web-checks:
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -32,6 +39,7 @@ jobs:
           bash -n scripts/start-console.sh infra/bootstrap/install-runtime.sh infra/scripts/deploy-release.sh
 
   build:
+    timeout-minutes: 12
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -52,8 +60,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Test and coverage report
-        run: ./gradlew test jacocoTestReport
+      - name: Build, E2E, coverage gate and mutation report in one Gradle invocation
+        run: ./gradlew build pitest --build-cache
 
       - name: Upload test report
         if: always()
@@ -63,9 +71,6 @@ jobs:
           path: |
             build/reports/tests/test
             build/test-results/test
-
-      - name: End-to-end tests
-        run: ./gradlew e2eTest
 
       - name: Upload end-to-end test report
         if: always()
@@ -83,12 +88,6 @@ jobs:
           name: jacoco-coverage-report
           path: build/reports/jacoco/test
 
-      - name: Verify coverage (min. 90%)
-        run: ./gradlew jacocoTestCoverageVerification
-
-      - name: Mutation testing
-        run: ./gradlew pitest
-
       - name: Upload mutation report
         if: always()
         uses: actions/upload-artifact@v4
@@ -96,12 +95,9 @@ jobs:
           name: pitest-mutation-report
           path: build/reports/pitest
 
-      - name: Build
-        run: ./gradlew build
-
   publish-pages:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write

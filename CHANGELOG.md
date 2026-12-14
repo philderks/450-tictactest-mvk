@@ -6,6 +6,31 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-14
+
+### Fixed
+- Die Versionsanzeige ist wieder sichtbar. Die Anleitung erklärt den Reconnect-Hinweis der Web-Konsole.
+
+## [1.9.0] - 2026-12-14
+
+### Changed
+- Negativtest für staging: Versionsanzeige absichtlich ausgeblendet, damit der Browser-Smoke fehlschlägt. Nicht für prod.
+
+## [1.8.0] - 2026-12-14
+
+### Fixed
+- Übersicht zeigt 0 bis 8 mit klar getrennten Spalten. Das Terminal nennt bei einem ungültigen Zug die betroffene Feldnummer.
+
+## [1.7.0] - 2026-12-14
+
+### Changed
+- Abnahmekandidat für den Überspringen-Test: Feldübersicht mit einsbasierter Nummerierung. Nicht für prod.
+
+## [1.6.0] - 2026-12-14
+
+### Changed
+- Web-Konsole erklärt CROSS und CIRCLE vor dem ersten Zug. Release-Pipeline prüft beide Umgebungen und befördert geprüfte Artefakte nach prod.
+
 ## [1.5.3] - 2026-11-24
 
 ### Changed

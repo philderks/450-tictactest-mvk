@@ -115,7 +115,7 @@ _METADATA_PATHS = {
     ".gitignore", ".gitattributes", ".editorconfig",
     ".github/pull_request_template.md", ".github/dependabot.yml",
     ".github/workflows/ci.yml", ".github/workflows/coverage-gate.yml",
-    ".github/workflows/devcontainer.yml",
+    ".github/workflows/devcontainer.yml", ".github/workflows/check-environment.yml",
 }
 _METADATA_PREFIXES = (
     "docs/", ".github/ISSUE_TEMPLATE/", ".github/PULL_REQUEST_TEMPLATE/",
