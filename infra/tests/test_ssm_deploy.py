@@ -121,11 +121,11 @@ class AwsTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, code)
                 self.assertNotIn("PRIVATE", str(caught.exception))
 
-    def test_renewal_text_points_to_staging_environment_secrets_only(self):
+    def test_renewal_text_covers_both_environments(self):
         m = load()
-        self.assertIn("GitHub Environment staging", m.RENEW)
+        self.assertIn("GitHub Environment", m.RENEW)
         self.assertIn("nie als Repository-Secrets", m.RENEW)
-        self.assertIn("prod erhaelt keine AWS-Secrets", m.RENEW)
+        self.assertIn("staging oder prod", m.RENEW)
         self.assertNotIn("learner-lab", m.RENEW)
 
     def test_preflight_checks_account_and_online_target(self):

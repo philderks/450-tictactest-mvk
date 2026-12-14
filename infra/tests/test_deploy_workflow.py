@@ -35,70 +35,33 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertIn("workflows: [Release]", block)
         self.assertIn("tag:", block)
 
-    def test_plan_is_guarded_and_has_no_secrets(self):
-        self.assertIn("github.ref == 'refs/heads/main'", PLAN)
-        self.assertIn("workflow_run.conclusion == 'success'", PLAN)
-        self.assertIn("head_repository.full_name == github.repository", PLAN)
-        self.assertIn("startsWith(github.event.workflow_run.head_branch, 'v')", PLAN)
-        self.assertNotIn("secrets.", PLAN)
-        self.assertNotIn("environment:", PLAN)
-        self.assertIn("--expect-commit", PLAN)
+    def test_gate_has_no_secrets_and_pins_origin(self):
+        for condition in ["github.ref == 'refs/heads/main'", "workflow_run.conclusion == 'success'",
+                          "head_repository.full_name == github.repository", "refs/tags/", "EXPECTED_SHA",
+                          "promotion.py gate", "inputs.environment == 'prod'"]:
+            self.assertIn(condition, PLAN)
+        self.assertNotIn('secrets.', PLAN)
+        self.assertIn('needs: gate', DEPLOY)
+        self.assertEqual(re.findall(r'(?m)^          ref: (.*)$', TEXT), ['main', '${{ needs.gate.outputs.tools }}'])
 
-    def test_secrets_only_in_environment_job_and_minimal_permissions(self):
-        self.assertIn("environment:\n      name: staging\n      url: ${{ vars.TICTACTEST_FRONTEND_URL }}\n", DEPLOY)
-        self.assertEqual(set(re.findall(r"secrets\.(\w+)", TEXT)),
-                         {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"})
-        self.assertEqual(re.findall(r"permissions:\n((?:  .*\n)+)", TEXT), ["  contents: read\n"])
+    def test_environment_and_serialization_share_the_same_validated_target(self):
+        self.assertIn('name: ${{ needs.gate.outputs.target }}', DEPLOY)
+        self.assertIn('group: tictactest-${{ needs.gate.outputs.target }}', DEPLOY)
+        self.assertIn('queue: max', DEPLOY)
+        self.assertNotIn('cancel-in-progress: true', DEPLOY)
+        self.assertIn('TICTACTEST_ENVIRONMENT: ${{ needs.gate.outputs.target }}', DEPLOY)
+        self.assertEqual(set(re.findall(r'vars\.(\w+)', TEXT)), set(sync_variables()))
+        self.assertEqual(set(re.findall(r'secrets\.(\w+)', TEXT)),
+                         {'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN'})
+        self.assertNotIn(': write', TEXT)
 
-    def test_only_staging_is_deployed(self):
-        self.assertEqual(re.findall(r"(?m)^    environment:.*$", TEXT), ["    environment:"])
-        self.assertEqual(re.findall(r"(?m)^      name: (\S+)$", TEXT), ["staging"])
-        self.assertNotRegex(TEXT, r"learner-lab|environment: *prod|name: *prod|tictactest-prod")
-        self.assertNotIn("inputs.environment", TEXT)
-
-    def test_deployments_are_serialized_and_never_cancelled(self):
-        self.assertIn("group: tictactest-staging", DEPLOY)
-        self.assertIn("cancel-in-progress: false", DEPLOY)
-        self.assertIn("if: needs.plan.outputs.components != 'none'", DEPLOY)
-
-    def test_target_binding_variables(self):
-        self.assertEqual(set(re.findall(r"vars\.(\w+)", TEXT)), DEPLOY_VARIABLES)
-        for name in DEPLOY_VARIABLES - {"TICTACTEST_ENVIRONMENT"}:
-            self.assertIn("      {0}: ${{{{ vars.{0} }}}}\n".format(name), DEPLOY)
-        self.assertNotIn("REQUIRED_TARGET_BINDING", TEXT)
-        self.assertLessEqual(DEPLOY_VARIABLES, set(sync_variables()))
-
-    def test_target_environment_is_literal_staging_not_from_variables(self):
-        self.assertEqual(re.findall(r"(?m)^      TICTACTEST_ENVIRONMENT: (.*)$", DEPLOY), ["staging"])
-        self.assertEqual(re.findall(r"(?m)^\s+(\w+): \$\{\{ vars\.TICTACTEST_ENVIRONMENT \}\}$", TEXT),
-                         ["TICTACTEST_CONFIGURED_ENVIRONMENT"])
-        # The guard is its own step without secrets and runs before any step with credentials.
-        guard = DEPLOY[DEPLOY.index("- name: Check configured environment"):DEPLOY.index("- name: Checkout main")]
-        self.assertNotIn("secrets.", guard)
-        self.assertLess(DEPLOY.index("- name: Check configured environment"), DEPLOY.index("secrets."))
-
-    def test_guard_rejects_manipulated_variables_against_fixed_staging(self):
-        guard = DEPLOY[DEPLOY.index("- name: Check configured environment"):DEPLOY.index("- name: Checkout main")]
-        script = textwrap.dedent(run_scripts(guard)[0])
-        fixed = re.search(r"(?m)^      TICTACTEST_ENVIRONMENT: (.*)$", DEPLOY).group(1)
-        # Even four variables consistently set to prod cannot change the fixed target.
-        for configured, expected in (("staging", 0), ("prod", 1), ("", 1), ("Staging", 1), ("staging ", 1)):
-            with self.subTest(configured=configured):
-                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30,
-                                        env={"PATH": "/usr/bin:/bin", "TICTACTEST_ENVIRONMENT": fixed,
-                                             "TICTACTEST_CONFIGURED_ENVIRONMENT": configured})
-                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-                if expected:
-                    self.assertIn("::error::", result.stdout)
-
-    def test_no_expression_is_interpolated_into_shell_and_no_infrastructure_command(self):
+    def test_checks_after_deploy_and_report_on_failure(self):
+        self.assertLess(DEPLOY.index('promotion.py deploy'), DEPLOY.index('environment.cjs'))
+        self.assertIn('if: always()', DEPLOY)
+        self.assertIn('actions/upload-artifact', DEPLOY)
         for script in run_scripts(TEXT):
-            self.assertNotIn("${{", script)
-            self.assertNotRegex(script, r"tofu|terraform|gradlew|set -x|printenv")
-
-    def test_tools_come_from_the_workflow_commit_not_from_the_release_tag(self):
-        self.assertEqual(re.findall(r"ref: (.*)", TEXT), ["${{ github.sha }}"] * 2)
-        self.assertIn('--commit "$GITHUB_SHA"', DEPLOY)
+            self.assertNotIn('${{', script)
+            self.assertNotRegex(script, r'tofu|terraform|gradlew|set -x|printenv')
 
 
 class CheckEnvironmentWorkflowTests(unittest.TestCase):

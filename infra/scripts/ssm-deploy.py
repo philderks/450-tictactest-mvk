@@ -12,7 +12,7 @@ AWS_REGION, AWS_ACCOUNT_ID, TICTACTEST_ENVIRONMENT (staging|prod),
 TICTACTEST_INSTANCE_ID, TICTACTEST_PUBLIC_IP and TICTACTEST_FRONTEND_URL, which
 must be exactly http(s)://TICTACTEST_PUBLIC_IP/. The target binding (324-2) is
 always required; local calls must set the same variables as the workflow. The
-workflow fixes TICTACTEST_ENVIRONMENT to staging; manual local calls may name prod.
+workflow checks TICTACTEST_ENVIRONMENT against the selected protected environment.
 
 No credential, account ID, ARN or raw AWS error message is printed.
 """
@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -40,8 +41,8 @@ PENDING = {"Pending", "InProgress", "Delayed", "Cancelling"}
 EXPIRED = {"ExpiredToken", "ExpiredTokenException", "RequestExpired", "InvalidClientTokenId",
            "UnrecognizedClientException", "AuthFailure", "SignatureDoesNotMatch"}
 RENEW = ("Learner-Lab-Zugangsdaten abgelaufen oder ungueltig. Die drei kurzlebigen AWS-Secrets "
-         "nur im GitHub Environment staging (Branchregel main) erneuern, nie als Repository-Secrets; "
-         "prod erhaelt keine AWS-Secrets. Danach diesen Release manuell deployen (Run workflow).")
+         "im GitHub Environment staging oder prod erneuern, nie als Repository-Secrets. "
+         "Danach denselben Release manuell deployen (Run workflow).")
 ENVIRONMENTS = ("staging", "prod")
 DENIED = ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation")
 
@@ -292,7 +293,7 @@ def verify_public(base, expected, timeout=60, sleep=time.sleep, clock=time.monot
     raise DeployError("public check failed: " + last)
 
 
-def deploy(version, components, commit):
+def deploy(version, components, commit, manifest=None):
     target = load_target()
     base = target["frontend"]
     repository = setting("GITHUB_REPOSITORY", r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
@@ -302,6 +303,9 @@ def deploy(version, components, commit):
     if components != "both":
         untouched = "frontend" if components == "backend" else "backend"
         expected[untouched] = public_versions(base)[untouched]
+    if manifest is not None:
+        expected = manifest["versions"]
+        commands.insert(-1, "export TICTACTEST_MANIFEST=" + shlex.quote(json.dumps(manifest)))
     command = send(target, commands)
     print("SSM CommandId: " + command, flush=True)
     started = time.monotonic()

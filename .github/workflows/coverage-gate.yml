@@ -4,10 +4,16 @@ on:
   pull_request:
     types: [ opened, synchronize, reopened ]
     branches: [ main ]
+    paths: ['src/**', 'build.gradle', 'gradle/**', '.github/workflows/coverage-gate.yml', '.github/scripts/coverage-percent.sh']
   workflow_dispatch:
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   compare:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
       contents: read
