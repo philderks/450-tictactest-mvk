@@ -1,5 +1,7 @@
 # Release-Prozess
 
+> **324-3:** Die folgende Anleitung beschreibt den Normalfall. Nach Veröffentlichung folgt automatisch staging. Für prod und die einzige Ausnahme von der main-Regel (geprüfter Patch von einem prod-Tag) gilt [deployment.md](docs/deployment.md#hotfix). Ein Tag bleibt unverändert; Fehler erhalten eine neue Version.
+
 Diese Anleitung beschreibt, wie aus einem bestimmten Stand des Repositorys eine veröffentlichte Version von
 TicTacTest entsteht. Sie ist so geschrieben, dass jede Person mit Schreibrechten auf das Repository einen
 Release ohne Rückfragen durchführen kann.
@@ -74,9 +76,9 @@ auseinanderlaufen.
 | Bedingung | Wie sie sichergestellt wird |
 |---|---|
 | Die Anwendung ist auf dem gewünschten Stand. | Alle geplanten Pull Requests sind gemergt. Der Stand wurde lokal gespielt (`./gradlew build` und `java -jar build/libs/tictactest-X.Y.Z.jar`). |
-| Alle Änderungen sind auf `main`. | `main` ist geschützt und nimmt Änderungen nur über Pull Requests an. Zusätzlich bricht der Workflow ab, wenn der getaggte Commit nicht auf `main` liegt. |
+| Alle Änderungen sind auf `main`. | `main` ist geschützt und nimmt Änderungen nur über Pull Requests an. Ausserhalb von `main` erlaubt der Workflow nur den oben verlinkten Hotfix-Weg. |
 | Das Projekt lässt sich bauen. | CI ist auf dem Pull Request grün. Der Workflow baut noch einmal. |
-| Alle automatisierten Tests sind erfolgreich. | CI und Coverage Gate sind grün. Der Workflow führt `./gradlew test` und `./gradlew build` aus (inkl. Coverage-Prüfung mit min. 90 %). |
+| Alle automatisierten Tests sind erfolgreich. | CI und Coverage Gate sind grün. Der Workflow führt `./gradlew build` mit `test` und `e2eTest` aus (inkl. Coverage-Prüfung mit min. 90 %). |
 | Das Changelog ist aktualisiert. | `CHANGELOG.md` hat einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT`. Der Workflow bricht ab, wenn er fehlt. |
 | Die Versionsnummer ist festgelegt. | `version` in `build.gradle` ist erhöht und passt zum Tag. Der Workflow prüft das. |
 

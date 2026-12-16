@@ -372,6 +372,17 @@ class WrongTargetTests(unittest.TestCase):
         self.assertIn("EC2 target binding", out.getvalue())
 
 
+class ProxyTests(unittest.TestCase):
+    def test_only_staging_marks_html_and_does_not_modify_the_archive(self):
+        m = load()
+        self.assertIn('sub_filter', m.proxy_config('staging'))
+        self.assertIn('STAGING', m.proxy_config('staging'))
+        self.assertNotIn('sub_filter', m.proxy_config('prod'))
+        self.assertIn('server_tokens off;', m.proxy_config('prod'))
+        with self.assertRaises(ValueError):
+            m.proxy_config('dev')
+
+
 class VerifyTests(unittest.TestCase):
     def verify(self, versions, body="consoleUrl: '/console/'", layout="split-v1"):
         m = load()

@@ -119,7 +119,7 @@ _METADATA_PATHS = {
 }
 _METADATA_PREFIXES = (
     "docs/", ".github/ISSUE_TEMPLATE/", ".github/PULL_REQUEST_TEMPLATE/",
-    "src/test/", "src/e2eTest/", "scripts/tests/", "infra/tests/", ".github/scripts/",
+    "src/test/", "src/e2eTest/", "src/environmentTest/", "scripts/tests/", "infra/tests/", ".github/scripts/",
 )
 
 

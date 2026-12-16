@@ -204,6 +204,37 @@ def public_versions(base):
     return versions
 
 
+def proxy_config(environment):
+    """Keep release files identical, even for older releases during a rollback."""
+    if environment not in ("staging", "prod"):
+        raise ValueError("Unknown environment")
+    template = (HERE.parent / "bootstrap/nginx.conf").read_text()
+    label = "sub_filter '<header>' '<header><strong>STAGING</strong>';" if environment == "staging" else ""
+    # Leave the boot-time user-data untouched on existing EC2 instances.
+    anchor = "        location / {"
+    if template.count(anchor) != 1:
+        raise ValueError("Expected a single frontend location")
+    return template.replace(anchor, anchor + "\n            server_tokens off;" +
+                            ("\n            " + label if label else ""))
+
+
+def configure_proxy(target):
+    # Existing lab instances only run user-data once. Reload on config change, not per release.
+    config = proxy_config(target["environment"])
+    lines = ["set -eu", "cd /etc/tictactest", "candidate=$(mktemp ./nginx.XXXXXX)",
+             "trap 'rm -f \"$candidate\"' EXIT", "cat > \"$candidate\" <<'NGINX'\n" + config + "NGINX",
+             'if ! cmp -s "$candidate" nginx.conf; then',
+             '  chmod 644 "$candidate"',
+             '  /usr/sbin/nginx -t -e stderr -c "$PWD/$candidate"',
+             '  mv "$candidate" nginx.conf',
+             '  systemctl kill --kill-who=main --signal=HUP tictactest-web.service',
+             'fi']
+    result = wait(target, send(target, lines))
+    if result["Status"] != "Success":
+        show(result.get("StandardErrorContent", ""))
+        raise DeployError("Cannot configure the web proxy")
+
+
 def remote_commands(version, components, commit, repository, directory=HERE):
     """Build the shell lines; every interpolated value is validated first."""
     if not re.fullmatch(VERSION, version):

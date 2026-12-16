@@ -37,12 +37,13 @@ class DeployWorkflowTests(unittest.TestCase):
 
     def test_gate_has_no_secrets_and_pins_origin(self):
         for condition in ["github.ref == 'refs/heads/main'", "workflow_run.conclusion == 'success'",
-                          "head_repository.full_name == github.repository", "refs/tags/", "EXPECTED_SHA",
+                          "head_repository.full_name == github.repository", "EXPECTED_SHA",
                           "promotion.py gate", "inputs.environment == 'prod'"]:
             self.assertIn(condition, PLAN)
         self.assertNotIn('secrets.', PLAN)
+        self.assertNotIn('refs/tags/', PLAN)
         self.assertIn('needs: gate', DEPLOY)
-        self.assertEqual(re.findall(r'(?m)^          ref: (.*)$', TEXT), ['main', '${{ needs.gate.outputs.tools }}'])
+        self.assertEqual(re.findall(r'(?m)^          ref: (.*)$', TEXT), ['${{ github.sha }}', '${{ github.sha }}'])
 
     def test_environment_and_serialization_share_the_same_validated_target(self):
         self.assertIn('name: ${{ needs.gate.outputs.target }}', DEPLOY)
@@ -56,12 +57,16 @@ class DeployWorkflowTests(unittest.TestCase):
         self.assertNotIn(': write', TEXT)
 
     def test_checks_after_deploy_and_report_on_failure(self):
-        self.assertLess(DEPLOY.index('promotion.py deploy'), DEPLOY.index('environment.cjs'))
+        self.assertLess(DEPLOY.index('promotion.py deploy'), DEPLOY.index('smokeTest'))
+        self.assertLess(DEPLOY.index('smokeTest'), DEPLOY.index('environmentTest'))
+        self.assertIn('build/reports/tests/environmentTest', DEPLOY)
+        self.assertIn('build/test-results/environmentTest', DEPLOY)
+        self.assertNotIn('gradlew build', DEPLOY)
         self.assertIn('if: always()', DEPLOY)
         self.assertIn('actions/upload-artifact', DEPLOY)
         for script in run_scripts(TEXT):
             self.assertNotIn('${{', script)
-            self.assertNotRegex(script, r'tofu|terraform|gradlew|set -x|printenv')
+            self.assertNotRegex(script, r'tofu|terraform|set -x|printenv')
 
 
 class CheckEnvironmentWorkflowTests(unittest.TestCase):

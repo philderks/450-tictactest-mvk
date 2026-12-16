@@ -27,6 +27,7 @@ dependencies {
 }
 
 sourceSets {
+	environmentTest {}
 	e2eTest {
 		java.srcDir 'src/e2eTest/java'
 		compileClasspath += sourceSets.main.output
@@ -35,9 +36,32 @@ sourceSets {
 }
 
 configurations {
+	environmentTestImplementation.extendsFrom testImplementation
+	environmentTestRuntimeOnly.extendsFrom testRuntimeOnly
 	e2eTestImplementation.extendsFrom testImplementation
 	e2eTestRuntimeOnly.extendsFrom testRuntimeOnly
 }
+
+dependencies {
+	environmentTestImplementation 'com.microsoft.playwright:playwright:1.66.0'
+}
+
+// The remote state can change even when the checkout is unchanged.
+['smokeTest': 'SmokeTest', 'environmentTest': 'EnvironmentTest'].each { taskName, suite ->
+	tasks.register(taskName, Test) {
+		group = 'verification'
+		description = 'Runs ' + suite + ' on the selected TicTacTest host.'
+		testClassesDirs = sourceSets.environmentTest.output.classesDirs
+		classpath = sourceSets.environmentTest.runtimeClasspath
+		useJUnitPlatform()
+		include('**/' + suite + '.class')
+		environment 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD', '1'
+		outputs.upToDateWhen { false }
+		outputs.doNotCacheIf('External environment') { true }
+	}
+}
+
+tasks.named('environmentTest') { mustRunAfter 'smokeTest' }
 
 tasks.register('e2eTest', Test) {
 	description = 'Runs complete console games and adversarial input tests.'

@@ -1,3 +1,59 @@
+# TicTacTest ausliefern · 324-3
+
+[Staging](http://54.173.135.181/) · [Produktion](http://3.214.69.207/) · [Gates](testkonzept.md#quality-gates-und-abnahme-324-3) · [Abnahmen](abnahme/) · [Nachweise](#nachweise-324-3)
+
+## Vom Tag bis zum Spiel
+
+1. `dev` per PR nach `main` übernehmen. Der Merge allein installiert nichts. [Release](../RELEASE.md) veröffentlicht zu einem geprüften `vX.Y.Z` JAR, Runtime- und Frontend-Archiv. Ein erfolgreicher Tag-Lauf startet [Deploy](../.github/workflows/deploy.yml) auf `main` für staging.
+2. Die Konfiguration und die drei temporären AWS-Secrets stammen nur aus dem jeweiligen GitHub Environment. Der Deploy-Job prüft Konto, Instanz, Umgebungs-Tag, IP und SSM. Für jede Komponente wird die tatsächlich laufende Version abgefragt. Auf staging zählt der Unterschied vom jeweiligen Ausgangs-Commit zum Ziel, nicht der letzte GitHub-Release. Auf prod zählt das **abgenommene Paar** gegenüber dem tatsächlich laufenden Paar. Unveränderte Komponenten bleiben aktiv; auch bei einem No-op müssen die Prüfsummen der installierten Dateien passen.
+3. Vor Aktivierung alle Asset-Hashes mit dem Manifest vergleichen, danach Konsole ohne Zug, sichtbare Versionswerte und Umgebungsanforderungen prüfen. Kein Neubau der Anwendung. Der Proxy kennzeichnet nur staging, ohne das Archiv umzuschreiben. Pro Ziel genau eine laufende Auslieferung (`concurrency`, Warteschlange statt Abbruch); die andere Umgebung bleibt unabhängig. `environment-<Ziel>/report.json` enthält Paar, Commit- und SHA-256-Nachweis. `junit-<Ziel>` enthält HTML und XML der gestarteten Tests, auch bei Testfehlern.
+4. Auf staging [Suite](testkonzept.md#abnahmesuite-auf-staging) durchführen. `docs/abnahme/vX.Y.Z.md` mit genau einer Zeile `Entscheid: freigegeben` oder `Entscheid: abgelehnt` sowie `Staging-Run: <Nummer>` per PR nach main. Der Gate-Job verlinkt das Protokoll und den Lauf. Ein fehlendes, negatives oder nicht zum Release passendes Ergebnis blockiert prod schon vor dem Review.
+5. In Actions → Deploy → Run workflow immer **Branch main**, Tag und Ziel wählen. Beispiel: `gh workflow run deploy.yml -r main -f tag=v1.8.0 -f environment=prod`. Für eine erneute staging-Prüfung `environment=staging`. Der Repository-Inhaber kontrolliert die Gate-Summary und bestätigt erst dann den prod-Job. Kein Admin-Bypass. Vor und nach dem Warten werden Protokoll des Workflow-Commits, Release und staging-Nachweis geprüft. Bei neuem Entscheid oder abgelaufener Frist den wartenden Lauf abbrechen, nicht freigeben.
+
+**Warum main als Ausführungs-Ref?** Beim Dispatch eines alten Tags würde GitHub auch dessen alte Deploymentlogik verwenden. Deshalb erlaubt die Environment-Regel nur `main`; der App-Tag ist ein Pflichtparameter. Das ist keine direkte Tag-Allowlist im Environment. Stattdessen beschränkt `promotion.py` die Zulassung auf konkrete veröffentlichte SemVer-Tags mit geprüftem Commit und Herkunft (inkl. Hotfix-Ausnahme). Für einen Rollback wird dadurch die alte App mit den heutigen Prüfungen installiert. Keine Secrets aus einem Tag-Checkout an den alten Deploy-Code geben.
+
+### Learner Lab und Wiederanlauf
+
+Bei abgelaufener Session: nicht freigeben. Lab starten, lokales Profil erneuern, `aws sts get-caller-identity` gegen das erwartete Konto prüfen. EC2 und SSM müssen bereit sein. `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` und `AWS_SESSION_TOKEN` zusammen in **beiden** GitHub Environments erneuern, nie in Git, Logs oder Issues. IDs und URLs mit `python3 infra/scripts/sync-github-environment.py staging --account-id "$AWS_ACCOUNT_ID" --aws-profile "$AWS_PROFILE"` und analog `prod` vergleichen. Nur bei bestätigter Zuordnung mit `--apply` aktualisieren; das Skript ändert keine Secrets. Bei neuem Lab erst Instanzen, Bootstrap und Versionsbasis verifizieren. Ein fehlendes Runtime-Setup ist kein erfolgreicher Deploy. Nach Unterbrechung beide Versionsdateien und den letzten Report prüfen, dann denselben Tag neu starten, nicht neu bauen. Fehlt der staging-Report, ist eine neue Abnahme erforderlich. Ein Instanzneustart verwendet die aktiven Verzeichnisse, nicht GitHub Latest.
+
+## Hotfix
+
+1. Releases pausieren, laufende Deployments ausschliessen. Je Ziel `/backend-version.txt`, `/version.txt`, letzten grünen Report und Hashes sichern. Kandidaten auf staging notieren. Für diesen Weg muss die prod-Basis eindeutig sein; bei gemischten unbekannten Ständen zuerst die Herkunft klären.
+2. `git fetch origin --tags` und z. B. `git switch -c hotfix/1.8.1 v1.8.0`. **Nicht** von main oder dem neuesten Tag abzweigen. Fehler zuerst durch einen roten Regressionstest belegen, dann minimal korrigieren. `./gradlew clean check pitest`, Webtests und Diff `git diff v1.8.0` prüfen. Nur Patchnummer in `build.gradle` und den eigenen Changelog-Abschnitt ergänzen.
+3. `git push -u origin hotfix/1.8.1`, dann `git tag -a v1.8.1 -m 'Hotfix 1.8.1'` und `git push origin v1.8.1`. Nur einmal pro Version. Der frühere main-only-Check liess das nicht zu. Die Ausnahme verlangt den exakten Branch-Tip, den vorigen Patch auf main als gemeinsame Basis, keine Merges, einen Test und App-Änderung in zulässigen Pfaden. Branch als Nachweis behalten. `--latest=false` verhindert, dass der Patch den neueren normalen Release ersetzt.
+4. Der Patch wird gegen die prod-Basis klassifiziert, nicht gegen den neueren staging-Kandidaten. Unveränderte Teile stammen aus der Basis. Das benötigte Paar wird auf staging installiert und dort geprüft. Regression im Browser wiederholen, Abnahme und Freigabe wie oben. Bei Ablehnung prod unangetastet lassen.
+5. Nach prod-Review Paar, Hashes und Reports kontrollieren. Test und Fix mit `git cherry-pick` auf dev übernehmen, nicht den Patch-Versionscommit. Changelog und neue normale Version ergänzen, PR nach main, taggen und kontrollieren, dass staging den Nachfolger mit Fix erhält. Alternativ den gesicherten Kandidaten wiederherstellen und den Fix vor der nächsten Promotion integrieren.
+
+### Rollback
+
+Bei kritischem Fehler weitere Promotionen anhalten. Das letzte geeignete, früher akzeptierte und in prod erfolgreiche Paar im Report bestimmen. Den zugehörigen Tag manuell auf `main` für prod wählen. Dieselben Prüfungen und dasselbe Review, kein Verschieben von Tags, kein Build. Beide Versionswerte, Quittungen und Nachtests mit dem früheren Erfolg vergleichen. Ein externer Testfehler allein setzt die Installation nicht automatisch zurück.
+
+## Nachweise 324-3
+
+**14.12.2026, UTC.** Schreibweise Backend / Frontend. Die Freigaben erfolgten zeitversetzt. Entscheidend ist der tatsächlich getestete Stand, nicht die Seite, die im Moment des Reviews auf staging sichtbar ist. Diese ersten Läufe nutzten die damaligen Browserchecks; die separaten JUnit-Reports kamen am 16.12. dazu.
+
+| Fall / Aktion | staging vorher → nachher | prod vorher → nachher | Beleg |
+|---|---|---|---|
+| 1 · 08:18 normal | 1.5.3 / 1.5.3 → 1.6.0 / 1.6.0 | 1.5.3 / 1.5.3 unverändert | [49242752739](https://github.com/philderks/450-tictactest-mvk/actions/runs/49242752739) · [Abnahme](abnahme/v1.6.0.md) |
+| 2 · 08:32 falsche Legende | 1.6.0 / 1.6.0 → 1.6.0 / 1.7.0 | 1.5.3 / 1.5.3 unverändert | [49244937203](https://github.com/philderks/450-tictactest-mvk/actions/runs/49244937203) · [abgelehnt](abnahme/v1.7.0.md) · [49245165461](https://github.com/philderks/450-tictactest-mvk/actions/runs/49245165461) gesperrt |
+| 2 · 08:34 Korrektur | 1.6.0 / 1.7.0 → 1.8.0 / 1.8.0 | 1.5.3 / 1.5.3 unverändert | [49245326831](https://github.com/philderks/450-tictactest-mvk/actions/runs/49245326831) · [Abnahme](abnahme/v1.8.0.md) |
+| 3 · 08:37 `display:none` | 1.8.0 / 1.8.0 → 1.8.0 / 1.9.0 | 1.5.3 / 1.5.3 unverändert | [49245718961](https://github.com/philderks/450-tictactest-mvk/actions/runs/49245718961) Smoke rot trotz korrekter Versionsdatei · [49247375137](https://github.com/philderks/450-tictactest-mvk/actions/runs/49247375137) gesperrt |
+| 3 · 08:48 Anzeige wieder sichtbar | 1.8.0 / 1.9.0 → 1.8.0 / 1.10.0 | 1.5.3 / 1.5.3 unverändert | [49247518109](https://github.com/philderks/450-tictactest-mvk/actions/runs/49247518109) |
+| 1 · 09:38 genehmigt | 1.8.0 / 1.10.0 unverändert | 1.5.3 / 1.5.3 → 1.6.0 / 1.6.0 | [49243031472](https://github.com/philderks/450-tictactest-mvk/actions/runs/49243031472) |
+| 2 · 09:39 genehmigt | 1.8.0 / 1.10.0 unverändert | 1.6.0 / 1.6.0 → 1.8.0 / 1.8.0 | [49245520537](https://github.com/philderks/450-tictactest-mvk/actions/runs/49245520537) · 1.7.0 übersprungen, beide Komponenten ersetzt |
+
+**Identität v1.6.0:** In den beiden `environment-*`-Reports von Fall 1 stehen dieselben SHA-256-Werte:
+
+| Datei | staging = prod |
+|---|---|
+| JAR | `c3a80335619500144ecfee43cbaa9ec2665882be2d8562fa6e0772d7d7b43c2b` |
+| Runtime-ZIP | `7612bcc8f00b9056930e3f9c8f33286b1cb7f9c26538c569b5391718bf17b7b0` |
+| Frontend-ZIP | `4b4e6d12b8679c2c83beac09f9ea06e8e570a48a2f5cb81c88eab661ab8e8086` |
+
+---
+
+**Archiv:** Ab hier frühere Aufgabenstände und frühere Lab-Adressen. Für die aktuelle Bedienung gelten ausschliesslich die Abschnitte oben.
+
 # Manuelles TicTacTest-Deployment auf EC2
 
 > **Stand Auftrag 324-2, Teilaufgaben 1–3 (Nachweise vom 2. Dezember 2026):** Es gibt
