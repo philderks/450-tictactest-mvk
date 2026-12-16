@@ -8,14 +8,23 @@ sys.path.insert(0, str(SCRIPTS))
 
 
 class PromotionTests(unittest.TestCase):
-    def test_only_one_positive_decision_with_run_id(self):
-        self.assertTrue((SCRIPTS / 'promotion.py').exists(), 'missing production gate')
+    def test_only_accepted_protocol_on_main_opens_gate(self):
         from promotion import accepted_run
-        self.assertEqual(accepted_run('Notes\nAbnahme: bestanden | 1234'), '1234')
-        for text in ['', 'Abnahme: abgelehnt | 1234', 'Abnahme: bestanden | xxx',
-                     'Abnahme: abgelehnt | 1234\nAbnahme: bestanden | 789']:
+        good = 'Entscheid: freigegeben\nStaging-Run: 1234'
+        self.assertEqual(accepted_run(good), '1234')
+        for bad in ['', good.replace('freigegeben', 'abgelehnt'), good + '\nEntscheid: abgelehnt',
+                    good.replace('1234', 'x'), good + '\nStaging-Run: 45']:
             with self.assertRaises(ValueError):
-                accepted_run(text)
+                accepted_run(bad)
+
+    def test_hotfix_ignores_unreleased_frontend_on_staging(self):
+        from unittest.mock import patch
+        import promotion as p
+        with patch.object(p, 'release', return_value=('sha', {}, 'v1.8.0')), \
+                patch.object(p.planner, 'classify_between', return_value={'backend': True, 'frontend': False}):
+            actual = p.staging_versions('v1.8.1', {'backend': '1.8.0', 'frontend': '1.10.0'})
+            self.assertEqual(actual, {'backend': '1.8.1', 'frontend': '1.8.0'})
+
     def test_partial_and_skipped_versions_use_actual_target(self):
         import promotion as p
         self.assertTrue(hasattr(p, 'selection'))

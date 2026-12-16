@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release-Tag; für prod denselben Tag unter Use workflow from wählen'
+        description: 'Release-Tag (Workflow immer auf main ausführen)'
         required: true
         type: string
       environment:
@@ -15,10 +15,6 @@ on:
         required: true
         type: choice
         options: [staging, prod]
-      negative_smoke:
-        description: 'Nur staging: absichtlich falsche Versions-Erwartung für den Negativtest'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -27,28 +23,25 @@ permissions:
 env:
   TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
   TARGET: ${{ inputs.environment == 'prod' && 'prod' || 'staging' }}
-  EXPECTED_SHA: ${{ github.event.workflow_run.head_sha || (inputs.environment == 'prod' && github.sha || '') }}
+  EXPECTED_SHA: ${{ github.event.workflow_run.head_sha }}
 
 jobs:
   gate:
     if: >-
-      (github.ref == 'refs/heads/main' &&
-       ((github.event_name == 'workflow_dispatch' && inputs.environment == 'staging') ||
-        (github.event.workflow_run.conclusion == 'success' &&
-         github.event.workflow_run.head_repository.full_name == github.repository &&
-         startsWith(github.event.workflow_run.head_branch, 'v')))) ||
-      (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' &&
-       github.ref == format('refs/tags/{0}', inputs.tag) && !inputs.negative_smoke)
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && (inputs.environment == 'staging' || inputs.environment == 'prod')) ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'v')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       target: ${{ steps.plan.outputs.target }}
-      tools: ${{ steps.plan.outputs.tools }}
       accepted: ${{ steps.plan.outputs.accepted }}
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: plan
@@ -56,7 +49,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -B infra/scripts/promotion.py gate
-          echo "tools=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "target=$TARGET" >> "$GITHUB_OUTPUT"
 
   deploy:
@@ -83,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.gate.outputs.tools }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Validate approval again, compare running pair and deploy pinned assets
@@ -94,12 +86,29 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
         run: python3 -B infra/scripts/promotion.py deploy
-      - name: Smoke and environment checks
-        env:
-          NEGATIVE_SMOKE: ${{ inputs.negative_smoke || false }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Smoke first, then read-only environment checks
         run: |
-          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node infra/scripts/environment.cjs report.json
+          export EXPECTED_BACKEND=$(jq -er .versions.backend report.json)
+          export EXPECTED_FRONTEND=$(jq -er .versions.frontend report.json)
+          python3 -B infra/scripts/console-smoke.py "$TICTACTEST_CONSOLE_URL"
+          ./gradlew smokeTest environmentTest
+          jq '.status = "passed"' report.json > passed.json && mv passed.json report.json
+      - name: Publish test reports (including failures)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-${{ needs.gate.outputs.target }}
+          path: |
+            build/reports/tests/smokeTest
+            build/test-results/smokeTest/*.xml
+            build/reports/tests/environmentTest
+            build/test-results/environmentTest/*.xml
+          overwrite: true
       - name: Record checks and SHA-256
         if: always()
         run: |

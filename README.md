@@ -6,19 +6,12 @@ Ein kleines TicTacToe-Spiel in Java mit einem menschlichen Spieler (`HumanPlayer
 
 | Umgebung | Adresse | Zweck |
 |---|---|---|
-| **prod** | <http://184.192.63.67/> | Öffentliche Spielseite |
-| **staging** | <http://184.193.60.208/> | Test- und Abnahmeumgebung |
+| **staging** | <http://54.173.135.181/> | Automatische Release-Prüfung und Abnahme |
+| **prod** | <http://3.214.69.207/> | Freigegebene Spielversion |
 
-Beide liegen im AWS Learner Lab, nur über HTTP (kein TLS). Die öffentlichen Lab-URLs
-sind nur bei laufender Lab-Session erreichbar. Die Nachweise (beide Umgebungen auf
-`v1.5.3`) sind historisch vom 2. Dezember 2026, keine Aussage über den heutigen
-Deploystatus. Nach einem Wiederaufbau ändern sich die Adressen; massgeblich sind dann die
-OpenTofu-Outputs des jeweiligen Roots. Hintergrund:
-[docs/environments.md](docs/environments.md#teil-5-umsetzung-324-2--staging-und-prod-als-getrennte-roots).
+AWS Learner Lab, nur bei laufender Session erreichbar. HTTP ohne TLS. Nach einem Neuaufbau gelten die Outputs der beiden OpenTofu-Roots.
 
-**Abgabe 324-2:** Diese Fassung umfasst die Teilaufgaben 1–3 (staging übernommen, prod
-aufgebaut, getrennte States, manuelle SSM-Deploys). Die GitHub-Actions-Anbindung an
-staging/prod (Teil 4) ist nicht enthalten; `deploy.yml` nutzt unverändert `learner-lab`.
+**324-3:** [Ablauf, Hotfix und Nachweise](docs/deployment.md) · [Quality Gates](docs/testkonzept.md#quality-gates-und-abnahme-324-3)
 
 ## Dokumentation
 

@@ -1,5 +1,20 @@
 # Umgebungskonzept dev / staging / prod (Auftrag 324-1)
 
+## Verbindlicher Stand · 16.12.2026
+
+| Merkmal | staging | prod |
+|---|---|---|
+| Ziel | Automatisch nach Release; kurz exklusiv für einen Patch reservieren | Nur abgenommenes Versionspaar nach Review |
+| Anzeige | STAGING im Header durch nginx | Kein STAGING, keine Debug-/Trace-Marker, internen TicTacTest-Pfade, localhost-Verweise oder Java-Stacktraces in Seite und Browserkonsole |
+| Routing | Konsole und Versionsdateien auf demselben Ursprung | Wie staging, eigene Instanz und Elastic IP |
+| Zugriff | Öffentliches Lab-HTTP, Administration über SSM | Öffentliches Lab-HTTP, kein externer SSH-Zugriff; SSM mit Zielprüfung |
+
+G1 = Release, G2 = technische Prüfung und dokumentierte Abnahme, G3 = manuelle Zustimmung. Beide Deploy-Jobs verwenden den Stand von `main`, die App kommt ausschliesslich aus Release-Assets. Beim Patch wird nach dem Test wieder der ursprüngliche oder ein neuerer Kandidat auf staging bereitgestellt. [Verbindliche Kriterien](testkonzept.md#quality-gates-und-abnahme-324-3) · [Ablauf und Adressen](deployment.md).
+
+## Archiv 324-1 und 324-2
+
+Die folgenden Abschnitte dokumentieren frühere Planungsstände. Bei Abweichungen gilt die Matrix oben.
+
 > **Stand 2. Dezember 2026:** Teil 1–4 dieses Dokuments sind der **historische
 > Konzeptstand 324-1** und bleiben inhaltlich unverändert («heute» meint dort den
 > 19. November 2026). Was mit 324-2 **Teilaufgaben 1–3** tatsächlich umgesetzt wurde,

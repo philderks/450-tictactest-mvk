@@ -26,12 +26,13 @@ ssm = module(HERE / 'ssm-deploy.py')
 components = ('backend', 'frontend')
 
 
-def accepted_run(body):
-    lines = [line.strip() for line in body.splitlines() if line.strip().startswith('Abnahme:')]
-    match = len(lines) == 1 and re.fullmatch(r'Abnahme: bestanden \| ([1-9][0-9]+)', lines[0])
-    if not match:
-        raise ValueError('No unique positive acceptance in release notes')
-    return match[1]
+def accepted_run(protocol):
+    decisions = re.findall(r'^Entscheid: (.*)$', protocol, re.M)
+    runs = re.findall(r'^Staging-Run: (.*)$', protocol, re.M)
+    if decisions != ['freigegeben'] or len(runs) != 1 or not re.fullmatch('[1-9][0-9]*', runs[0]):
+        raise ValueError('Missing or rejected acceptance protocol')
+    return runs[0]
+
 
 def selection(running, desired):
     for versions in (running, desired):
@@ -116,8 +117,9 @@ def fingerprints(versions):
     return assets, commits
 
 
-def approval(tag, body):
-    run = accepted_run(body)
+def approval(tag):
+    protocol = ROOT / 'docs/abnahme' / (tag + '.md')
+    run = accepted_run(protocol.read_text(encoding='utf-8'))
     detail = get('actions/runs/' + run)
     if (detail['path'] != '.github/workflows/deploy.yml' or detail['head_branch'] != 'main'
             or detail['event'] not in ('workflow_run', 'workflow_dispatch') or detail['conclusion'] != 'success'
@@ -137,6 +139,9 @@ def approval(tag, body):
 
 def staging_versions(tag, running):
     commit, _, base = release(tag)
+    # Never mix a hotfix with the newer candidate currently on staging.
+    if base:
+        running = dict.fromkeys(components, base[1:])
     result = dict(running)
     for component in components:
         old = 'v' + running[component]
@@ -163,20 +168,20 @@ def main(mode):
     tag, env = os.environ['TAG'], os.environ['TARGET']
     if env not in ('staging', 'prod'):
         raise ValueError('Unknown environment')
-    commit, data, base = release(tag)
+    if os.environ['GITHUB_REF'] != 'refs/heads/main':
+        raise ValueError('Deploy only runs from main')
+    commit, _, base = release(tag)
     if os.getenv('EXPECTED_SHA') and commit != os.environ['EXPECTED_SHA']:
         raise ValueError('Tag does not match workflow SHA')
     desired = None
     if env == 'prod':
-        if os.environ['GITHUB_REF'] != 'refs/tags/' + tag:
-            raise ValueError('Choose the exact release tag for prod')
-        run, desired = approval(tag, data['body'])
+        run, desired = approval(tag)
         if mode == 'gate':
             with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
                 print('accepted=' + run, file=out)
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
                 url = 'https://github.com/' + os.environ['GITHUB_REPOSITORY']
-                print(f'[{tag}: Abnahme]({url}/releases/tag/{tag}) · [Staging-Report]({url}/actions/runs/{run})', file=out)
+                print(f'[{tag}: Abnahme]({url}/blob/{git.resolve("HEAD")}/docs/abnahme/{tag}.md) · [Staging-Report]({url}/actions/runs/{run})', file=out)
         elif os.environ['ACCEPTED'] != run:
             raise ValueError('Acceptance changed during review')
     if mode == 'gate':
@@ -190,10 +195,10 @@ def main(mode):
         desired = staging_versions(tag, running)
     if base and env == 'prod' and any(running[c] not in (base[1:], desired[c]) for c in components):
         raise ValueError('Hotfix must start at the production baseline')
-    if env == 'prod':
-        for version in set(desired.values()):
-            if 'Abnahme: abgelehnt' in release('v' + version)[1]['body']:
-                raise ValueError('Component belongs to a rejected release')
+    for version in set(desired.values()):
+        protocol = ROOT / 'docs/abnahme' / ('v' + version + '.md')
+        if env == 'prod' and protocol.exists() and 'Entscheid: abgelehnt' in protocol.read_text():
+            raise ValueError('Component belongs to a rejected release')
     changes = selection(running, desired)
     assets, commits = fingerprints(desired)
     report = dict(tag=tag, commit=commit, environment=env, run=os.environ['GITHUB_RUN_ID'],
@@ -201,6 +206,7 @@ def main(mode):
                   commits=commits, status='failed')
     Path('report.json').write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2), flush=True)
+    ssm.configure_proxy(target)
     if changes != 'none':
         manifest = {k: report[k] for k in ('before', 'versions', 'assets')}
         ssm.deploy(tag[1:], changes, git.resolve('HEAD'), manifest)

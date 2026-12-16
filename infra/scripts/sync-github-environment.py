@@ -14,8 +14,7 @@ AWS_ACCOUNT_ID is never guessed: --account-id is required and compared with an
 `aws_account_id` output if the root has one. With --aws-profile the script also
 checks read-only (STS, EC2 describe-instances) that the account matches and that
 the instance carries the Environment tag and the Elastic IP. Without it, the
-staging deploy preflight performs that check before every SSM command; prod has
-no deploying job, so use --aws-profile for prod.
+deploy preflight checks this binding before deploying to either environment.
 
 Default is a dry run: it reads the GitHub Environment variables and prints the
 planned changes. Only --apply writes, through the REST API with `gh api`
