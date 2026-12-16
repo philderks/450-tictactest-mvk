@@ -6,6 +6,14 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-16
+
+### Added
+- Getrennte Smoke- und Umgebungsprüfungen mit JUnit sowie versionierte Abnahmeprotokolle für die Promotion.
+
+### Fixed
+- Die Web-Konsole übernimmt den Eingabefix aus 1.8.1. Auch eingefügte Feldnummern mit Leerzeichen werden erkannt.
+
 ## [1.10.0] - 2026-12-14
 
 ### Fixed
@@ -15,6 +23,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ### Changed
 - Negativtest für staging: Versionsanzeige absichtlich ausgeblendet, damit der Browser-Smoke fehlschlägt. Nicht für prod.
+
+## [1.8.1] - 2026-12-16
+
+### Fixed
+- Zahlen mit umgebenden Leerzeichen werden als Spielzug erkannt, statt die Eingabe zu verwerfen.
 
 ## [1.8.0] - 2026-12-14
 
