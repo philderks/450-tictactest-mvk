@@ -7,7 +7,7 @@
 | Ziel | Automatisch nach Release; kurz exklusiv für einen Patch reservieren | Nur abgenommenes Versionspaar nach Review |
 | Anzeige | STAGING im Header durch nginx | Kein STAGING, keine Debug-/Trace-Marker, internen TicTacTest-Pfade, localhost-Verweise oder Java-Stacktraces in Seite und Browserkonsole |
 | Routing | Konsole und Versionsdateien auf demselben Ursprung | Wie staging, eigene Instanz und Elastic IP |
-| Zugriff | Öffentliches Lab-HTTP, Administration über SSM | Öffentliches Lab-HTTP, kein externer SSH-Zugriff; SSM mit Zielprüfung |
+| Zugriff | Öffentliches Lab-HTTP, Administration über SSM, SSH nur vom freigegebenen /32-Host | Öffentliches Lab-HTTP, kein externer SSH-Zugriff; SSM mit Zielprüfung |
 
 G1 = Release, G2 = technische Prüfung und dokumentierte Abnahme, G3 = manuelle Zustimmung. Beide Deploy-Jobs verwenden den Stand von `main`, die App kommt ausschliesslich aus Release-Assets. Beim Patch wird nach dem Test wieder der ursprüngliche oder ein neuerer Kandidat auf staging bereitgestellt. [Verbindliche Kriterien](testkonzept.md#quality-gates-und-abnahme-324-3) · [Ablauf und Adressen](deployment.md).
 

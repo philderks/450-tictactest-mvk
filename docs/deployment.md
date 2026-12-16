@@ -50,6 +50,20 @@ Bei kritischem Fehler weitere Promotionen anhalten. Das letzte geeignete, frühe
 | Runtime-ZIP | `7612bcc8f00b9056930e3f9c8f33286b1cb7f9c26538c569b5391718bf17b7b0` |
 | Frontend-ZIP | `4b4e6d12b8679c2c83beac09f9ea06e8e570a48a2f5cb81c88eab661ab8e8086` |
 
+### Fälle 4 und 5 · 16.12.2026
+
+| Aktion | staging vorher → nachher | prod vorher → nachher | Nachweis |
+|---|---|---|---|
+| 4 · isolierten Patch prüfen | 1.8.0 / 1.10.0 → 1.8.1 / 1.8.0 | 1.8.0 / 1.8.0 unverändert | [Release](https://github.com/philderks/450-tictactest-mvk/actions/runs/49743763099) · [staging](https://github.com/philderks/450-tictactest-mvk/actions/runs/49743913037) · [Abnahme](abnahme/v1.8.1.md) |
+| 4 · nur Backend ersetzen | 1.8.1 / 1.8.0 unverändert | 1.8.0 / 1.8.0 → 1.8.1 / 1.8.0 | [Promotion](https://github.com/philderks/450-tictactest-mvk/actions/runs/49744232704) |
+| 5 · auf freigegebenes Paar zurück | 1.8.1 / 1.8.0 unverändert | 1.8.1 / 1.8.0 → 1.8.0 / 1.8.0 | [Rollback](https://github.com/philderks/450-tictactest-mvk/actions/runs/49745446805) |
+| 5 · Patch wieder aktivieren | 1.8.1 / 1.8.0 unverändert | 1.8.0 / 1.8.0 → 1.8.1 / 1.8.0 | [Wiederherstellung](https://github.com/philderks/450-tictactest-mvk/actions/runs/49745680918) |
+| 4 · regulärer Nachfolger | 1.8.1 / 1.8.0 → 1.11.0 / 1.11.0 | 1.8.1 / 1.8.0 unverändert | [PR #54](https://github.com/philderks/450-tictactest-mvk/pull/54) · [Release](https://github.com/philderks/450-tictactest-mvk/actions/runs/49745782941) · [staging](https://github.com/philderks/450-tictactest-mvk/actions/runs/49745894657) · [Abnahme](abnahme/v1.11.0.md) |
+
+**Abgrenzung:** Auf staging stand der noch nicht promovierte Kandidat 1.10.0 zur Abnahme. `main` (`edf8274`) lag sechs Commits vor `v1.8.0`. Der [Patch-Diff](https://github.com/philderks/450-tictactest-mvk/compare/v1.8.0...v1.8.1) enthält nur `HumanPlayer`, den Regressionstest, Versionsnummer und Changelog. Das Frontend blieb auf prod bei 1.8.0. Nach dem Patch war weiterhin **v1.10.0** als Latest markiert. Erst der reguläre Release ersetzte ihn. `git diff v1.8.1 v1.11.0 -- src/main src/test` blieb leer; auch auf dem Nachfolger setzte ` 4 ` im Browser beim ersten Versuch X in die Mitte.
+
+**Prüfung der Berichte:** Die drei Hashes und beide Komponenten-Commits im Patch-Report waren auf staging, prod und nach Wiederherstellung identisch (JAR `27e61707c951ce3625d467dae344aa6d3161321a95429fd8533200485e918806`). Beim Rollback stimmten alle drei Hashes mit dem früheren staging- und prod-Lauf von 1.8.0 überein (JAR `5430e306b9c8c3e4caeb7f893c4ad3228f49e8494e7e73d3a1d21fe0f8696ff1`). Alle drei prod-Schritte wurden vom Inhaber ausdrücklich freigegeben und über dessen GitHub-Konto bestätigt. Je prod-Lauf: zwei Smokes und vier Umgebungstests bestanden. Je staging-Lauf: zwei Smokes und zwei Umgebungstests bestanden, zwei ausschliesslich für prod vorgesehene Tests übersprungen. Beide OpenTofu-Pläne zeigten anschliessend keine Änderungen.
+
 ---
 
 **Archiv:** Ab hier frühere Aufgabenstände und frühere Lab-Adressen. Für die aktuelle Bedienung gelten ausschliesslich die Abschnitte oben.
