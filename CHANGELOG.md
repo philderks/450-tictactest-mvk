@@ -6,6 +6,11 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionsnu
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-16
+
+### Fixed
+- Zahlen mit umgebenden Leerzeichen werden als Spielzug erkannt, statt die Eingabe zu verwerfen.
+
 ## [1.8.0] - 2026-12-14
 
 ### Fixed
